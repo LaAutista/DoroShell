@@ -1,0 +1,24 @@
+From 6218e6ce4abc23d4297db59e50df900f4e08e29b Mon Sep 17 00:00:00 2001
+From: n3rdopolis <bluescreenavenger@gmail.com>
+Date: Thu, 1 Oct 2026 04:30:34 -0400
+Subject: [PATCH] Fix compile on Qt 6.12 (#2495)
+
+---
+ plugin-quicklaunch/quicklaunchaction.cpp | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/plugin-quicklaunch/quicklaunchaction.cpp b/plugin-quicklaunch/quicklaunchaction.cpp
+index 2601c64a..f520fc54 100644
+--- a/plugin-quicklaunch/quicklaunchaction.cpp
++++ b/plugin-quicklaunch/quicklaunchaction.cpp
+@@ -28,6 +28,7 @@
+ #include "quicklaunchaction.h"
+ #include <QDesktopServices>
+ #include <QFileIconProvider>
++#include <QFileInfo>
+ #include <QMimeDatabase>
+ #include <QMessageBox>
+ #include <QProcess>
+-- 
+2.56.1
+
