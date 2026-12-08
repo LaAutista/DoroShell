@@ -4,8 +4,8 @@
   "source_payloads": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "d9724f9d5fb5b85653bef6eb6352217d3269a500e957ab51079f79a2cf113a44",
-      "size": 17421,
+      "sha256": "8fea44132faa104cf760e9e3f3f6233250785a9f7a9209654a7ba391a98757f8",
+      "size": 17764,
       "mode": "0o644"
     },
     {
@@ -676,14 +676,14 @@
     },
     {
       "path": "rust/doroshell-display/src/main.rs",
-      "sha256": "488dfaecbfa7363b7d33926d766f96072f7bcdbd9411d6030ca73165816fa272",
-      "size": 21170,
+      "sha256": "85b3a12702bd8a3ad3084bc680473a684bd053f94a23ebae4d5e4de2e2e3df99",
+      "size": 21340,
       "mode": "0o644"
     },
     {
       "path": "rust/doroshell-display/src/saved.rs",
-      "sha256": "be10da5fb91d474da37d949b1d50cd3d2fb6af83c20a6beed02e61bd49b8379a",
-      "size": 9069,
+      "sha256": "22d795be69955a9f466df405d25362186d709a42b1c977dae2fe368a1fc3dd32",
+      "size": 14370,
       "mode": "0o644"
     },
     {
@@ -1228,8 +1228,8 @@
     },
     {
       "path": "rust/doroshell-start/src/main.rs",
-      "sha256": "1fc9a5170c266c0703bb9b6359a4f2fca0d06a2e358ebc1cad2818b34ef7f81a",
-      "size": 67034,
+      "sha256": "e10dc4c67dda559ee711462f72c5d655cc9d6ae24fa0fa6ea9c2f5ef44820766",
+      "size": 68661,
       "mode": "0o644"
     },
     {
@@ -1246,8 +1246,8 @@
     },
     {
       "path": "rust/doroshell-start/src/x11.rs",
-      "sha256": "56bac56104abdca046d8c58e367aef1e90ffe07ea4ad3dc094ed502ae4e249b3",
-      "size": 11435,
+      "sha256": "c31ab667c300021951711bdb155ab639b899a1ef43b451d028444187995641c0",
+      "size": 12377,
       "mode": "0o644"
     },
     {
@@ -1282,26 +1282,26 @@
     },
     {
       "path": "rust/doroshell-theme/src/palette.rs",
-      "sha256": "f18b1702b1b1e5a8b44c5b4044f722eea4357dd44081ea3c46b8279e96410edd",
-      "size": 6674,
+      "sha256": "f2eee6e0c23fbc1e49ff41b4c87ca112fc0f9fd37ac694327dfd310e42721766",
+      "size": 6791,
       "mode": "0o644"
     },
     {
       "path": "rust/doroshell-theme/src/tests.rs",
-      "sha256": "1d58582311df893fd0c717e904d11a3035d0e2c0eca9d63d38c35f296b9deac7",
-      "size": 19592,
+      "sha256": "a8258243b2676f090c63f071506af47779693d0fd0176874efc274b890fa5c0f",
+      "size": 20788,
       "mode": "0o644"
     },
     {
       "path": "rust/doroshell-theme/src/transaction.rs",
-      "sha256": "9ad3e5a892a4043622ded61b37e576e2db7b57ad00c4982d7a70a265b1886fd1",
-      "size": 25416,
+      "sha256": "f080b2bca6fa04f05176579c0bdac634867668799dd493e169af1a1dc9ee5689",
+      "size": 25881,
       "mode": "0o644"
     },
     {
       "path": "rust/doroshell-theme/src/xfwm4.rs",
-      "sha256": "68fb5f729c6f096c464dcc4208f95518968f4effc4e4a6359636000896b8dc76",
-      "size": 5177,
+      "sha256": "185bd91741017a781f2775802f89e1e25c096c1b16c2259a811265372229cf17",
+      "size": 5742,
       "mode": "0o644"
     },
     {

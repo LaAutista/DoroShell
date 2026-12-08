@@ -244,6 +244,21 @@ thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
 
 /// Run `f` on the menu from the UI thread. A nested call (a toolkit callback fired from inside
 /// another one) is skipped rather than allowed to alias the state.
+/// The native window appears a moment after the first show: cut and focus it once it exists.
+fn settle(tries: u32) {
+    slint::Timer::single_shot(Duration::from_millis(25), move || {
+        act(|app| {
+            if !app.ui.window().is_visible() {
+                return;
+            }
+            if app.place().3 {
+                app.ui.window().with_winit_window(|w| w.focus_window());
+            } else if tries > 1 {
+                settle(tries - 1);
+            }
+        })
+    });
+}
 fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|app| app.try_borrow_mut().ok()?.as_mut().map(f))
 }
@@ -445,27 +460,36 @@ impl App {
         self.ui.set_portrait(image);
     }
 
+    /// Size, place and cut the window for its current scale; the flag is false until the native window exists.
+    fn place(&self) -> (slint::PhysicalSize, f32, Option<x11::Screen>, bool) {
+        let window = self.ui.window();
+        let screen = x11::screen();
+        // Before its first show there is no native window yet and Slint reports scale 1.
+        let scale = window.with_winit_window(|w| w.scale_factor() as f32).or(screen.as_ref().map(|s| s.scale)).unwrap_or(1.0);
+        // Set, not read back: X applies a size later, so window.size() is stale until then.
+        let size = screen.as_ref().map_or(window.size(), |s| slint::PhysicalSize::new(((508.0 * scale) as i32).min(s.work.2) as u32, ((634.0 * scale) as i32).min(s.work.3) as u32));
+        if let Some(s) = &screen {
+            window.set_size(size);
+            window.set_position(slint::PhysicalPosition::new(s.work.0, s.work.1 + s.work.3 - size.height as i32));
+        }
+        let id = xid(&self.ui);
+        if let Some(id) = id {
+            x11::shape_menu(id, size.width as f32, size.height as f32, scale);
+        }
+        (size, scale, screen, id.is_some())
+    }
+
     /// Show the window at the bottom-left of the free area of the monitor under the pointer.
     fn present(&mut self) {
         let window = self.ui.window();
-        let screen = x11::screen();
-        let place = |window: &slint::Window| {
-            let Some(screen) = &screen else { return };
-            let scale = window.scale_factor();
-            let (width, height) = (((508.0 * scale) as i32).min(screen.work.2), ((634.0 * scale) as i32).min(screen.work.3));
-            window.set_size(slint::PhysicalSize::new(width as u32, height as u32));
-            window.set_position(slint::PhysicalPosition::new(screen.work.0, screen.work.1 + screen.work.3 - height));
-        };
-        place(window);
+        self.place();
         MENU_WINDOW.store(true, Ordering::Relaxed);
         if window.show().is_err() {
             return;
         }
-        place(window);
-        let size = window.size();
-        let scale = window.scale_factor();
-        if let Some(id) = xid(&self.ui) {
-            x11::shape_menu(id, size.width as f32, size.height as f32, scale);
+        let (size, scale, screen, shaped) = self.place();
+        if !shaped {
+            settle(20);
         }
         window.with_winit_window(|w| w.focus_window());
         self.ui.invoke_focus_search();
@@ -896,6 +920,16 @@ fn xid(ui: &Start) -> Option<u32> {
 fn watch_focus() {
     with(|app| {
         app.ui.window().on_winit_window_event(|_, event| {
+            if matches!(event, winit::event::WindowEvent::ScaleFactorChanged { .. }) {
+                // The display scale changed while the menu is open: lay it out again for the new one.
+                slint::Timer::single_shot(Duration::ZERO, || {
+                    act(|app| {
+                        if app.ui.window().is_visible() {
+                            app.present();
+                        }
+                    })
+                });
+            }
             if matches!(event, winit::event::WindowEvent::Focused(false)) {
                 // Mapping the window reports focus lost and gained in one go: decide a moment later.
                 slint::Timer::single_shot(Duration::from_millis(60), || {
@@ -1084,7 +1118,8 @@ fn run(arguments: &[String]) -> Result<u8, Box<dyn std::error::Error>> {
     let hash = gio::glib::compute_checksum_for_bytes(gio::glib::ChecksumType::Sha256, &gio::glib::Bytes::from(display.as_bytes())).ok_or("no checksum")?;
     let endpoint = runtime.join(format!("doroshell-native-start-{}", &hash.as_str()[..16]));
     let lock_path = PathBuf::from(format!("{}.lock", endpoint.display()));
-    let Some(version) = running_version() else { return Ok(1) };
+    // Winit never sees Xft.dpi change after it starts, so a resident from another scale makes way too.
+    let Some(version) = running_version().map(|v| format!("{v}-{}", x11::ui_scale())) else { return Ok(1) };
     let mut lock = try_lock(&lock_path);
     if lock.is_none() {
         // Another process is resident: ask it to toggle, or to make way if it is an older build.

@@ -53,7 +53,7 @@ fn sha256(bytes: &[u8]) -> String {
     String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()[..64].to_string()
 }
 fn ob() -> Edit {
-    edits("windows", true).unwrap().pop().unwrap()
+    edits("windows", true, 1.0).unwrap().pop().unwrap()
 }
 fn home() -> (tempfile::TempDir, String) {
     let tmp = tempfile::tempdir().unwrap();
@@ -80,7 +80,7 @@ fn inventory(home: &str, list: &[Edit]) -> States {
 
 /// Leaves `home` exactly as a completed C++ `--apply preset` would: Openbox edits and receipt.
 fn cxx_apply(home: &str, preset: &str) {
-    let list = edits(preset, true).unwrap();
+    let list = edits(preset, true, 1.0).unwrap();
     let backup = inventory(home, &list);
     for (name, state) in image(&list, backup.clone(), false).unwrap() {
         put(&format!("{home}/{name}"), &state.bytes.unwrap());
@@ -101,7 +101,7 @@ fn templates_match_rc2_output() {
         "1a06309aacd2e2a79dfc52d1ccfac5defb356cf5a67315abd0da92cdeaa6470d",
     ];
     for (preset, hash) in PRESETS.iter().zip(hashes) {
-        let mut files: Vec<(String, Vec<u8>)> = edits(preset, true)
+        let mut files: Vec<(String, Vec<u8>)> = edits(preset, true, 1.0)
             .unwrap()
             .into_iter()
             .filter(|e| e.kind == "file")
@@ -112,7 +112,7 @@ fn templates_match_rc2_output() {
         let all: Vec<u8> = files.into_iter().flat_map(|f| f.1).collect();
         assert_eq!(sha256(&all), hash, "output mismatch with RC2: {preset}");
     }
-    assert!(edits("pink", false).is_err());
+    assert!(edits("pink", false, 1.0).is_err());
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn openbox_namespace_preserved() {
 fn xfwm4_theme_is_complete() {
     for preset in PRESETS {
         let p = palette(preset).unwrap();
-        let list = edits(preset, false).unwrap();
+        let list = edits(preset, false, 1.0).unwrap();
         let dir = ".local/share/themes/DoroShell/xfwm4/";
         let theme: Vec<&Edit> = list.iter().filter(|e| e.path.starts_with(dir)).collect();
         assert_eq!(theme.len(), 1 + 2 * 12 + 9 * 4);
@@ -166,6 +166,26 @@ fn xfwm4_theme_is_complete() {
     generate("polar", &out).unwrap();
     assert!(exists(&format!("{out}/.local/share/themes/DoroShell/xfwm4/close-active.xpm")));
     assert!(generate("polar", &out).is_err(), "existing directory refused");
+}
+
+#[test]
+fn xfwm4_frame_follows_the_saved_scale() {
+    let size = |scale: f32, part: &str| {
+        let list = edits("windows", false, scale).unwrap();
+        let e = list.iter().find(|e| e.path.ends_with(&format!("/xfwm4/{part}.xpm"))).unwrap();
+        let text = String::from_utf8(unb64(&e.desired).unwrap()).unwrap();
+        text.lines().find(|l| l.starts_with('"')).unwrap().split(' ').take(2).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!((size(1.0, "close-active"), size(1.0, "title-1-active")), ("\"22 24".into(), "\"8 24".into()));
+    assert_eq!((size(1.5, "close-active"), size(1.5, "top-left-active")), ("\"33 36".into(), "\"6 36".into()));
+    assert_eq!(size(2.0, "bottom-active"), "\"8 8");
+    let (_tmp, home) = home();
+    assert_eq!(crate::transaction::ui_scale(&home), 1.0, "no saved scale");
+    fs::create_dir_all(format!("{home}/.config/doroshell")).unwrap();
+    for (saved, scale) in [("{\"scale\":150}", 1.5), ("{\"scale\":130}", 1.0), ("not json", 1.0)] {
+        fs::write(format!("{home}/.config/doroshell/display.json"), saved).unwrap();
+        assert_eq!(crate::transaction::ui_scale(&home), scale, "{saved}");
+    }
 }
 
 #[test]
@@ -349,7 +369,7 @@ fn cxx_interrupted_apply_recovers() {
     put(&ini, SETTINGS);
     // Model a C++ process killed immediately after its first config write and
     // before the receipt commit, using the saved pre-operation inventory.
-    let files = inventory(home, &edits("polar", true).unwrap());
+    let files = inventory(home, &edits("polar", true, 1.0).unwrap());
     let journal = json!({"version": 1, "preset": "polar", "restore": false, "files": serialize(&files),
         "receipt": {"data": null, "mode": 0o644}});
     put(&pending, journal.to_string().as_bytes());
@@ -371,7 +391,7 @@ fn cxx_interrupted_apply_recovers() {
 
 #[test]
 fn rc2_image_is_recognised() {
-    let e = edits("windows", false).unwrap().into_iter().find(|e| e.key == "icon_theme").unwrap();
+    let e = edits("windows", false, 1.0).unwrap().into_iter().find(|e| e.key == "icon_theme").unwrap();
     let image = |source: &str| String::from_utf8(crate::edits::rc2_value(&e, Some(source.as_bytes()), "breeze").unwrap().unwrap()).unwrap();
     assert_eq!(image("[Other]\na=1\n\n"), "[Other]\na=1\n\n[General]\nicon_theme=breeze\n");
     assert_eq!(image("[General]\nicon_theme = old\n[Other]\n"), "[General]\nicon_theme=breeze\n[Other]\n");

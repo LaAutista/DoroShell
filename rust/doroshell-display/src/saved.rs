@@ -4,6 +4,7 @@ use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 pub const SCALES: [i64; 9] = [100, 125, 150, 175, 200, 225, 250, 275, 300];
 /// Session variables this program owns in LXQt's session.conf [Environment].
@@ -84,7 +85,8 @@ fn variables(percent: i64) -> Vec<(&'static str, String)> {
         return Vec::new();
     }
     let whole = percent / 100;
-    let mut out = vec![("QT_FONT_DPI", (96 * percent / 100).to_string()), ("WINIT_X11_SCALE_FACTOR", format!("{}", percent as f64 / 100.0))];
+    // Winit windows follow Xft.dpi live; WINIT_X11_SCALE_FACTOR would pin them to the login value.
+    let mut out = vec![("QT_FONT_DPI", (96 * percent / 100).to_string())];
     if whole > 1 {
         // GTK scales by whole numbers only; undo that factor on its fonts so Xft.dpi alone sizes text.
         out.push(("GDK_SCALE", whole.to_string()));
@@ -149,6 +151,20 @@ pub fn set_scale(percent: i64) -> Result<(), String> {
     if !SCALES.contains(&percent) {
         return Err("Choose a scale between 100% and 300% in steps of 25%".into());
     }
+    write_environment(percent)?;
+    let mut saved = load();
+    saved.insert("scale".into(), json!(percent));
+    store(&saved)?;
+    set_xft_dpi(96 * percent / 100)?;
+    // The window frame is part of the session too; a frame that cannot follow does not undo the scale.
+    for problem in [redraw_frame(), scale_title_font(percent)].into_iter().filter_map(Result::err) {
+        eprintln!("doroshell-display: {problem}");
+    }
+    Ok(())
+}
+
+/// Make LXQt's session.conf [Environment] carry this scale's variables for the next login.
+pub fn write_environment(percent: i64) -> Result<(), String> {
     let session = config_home()?.join("lxqt/session.conf");
     let (text, mode) = match std::fs::read_to_string(&session) {
         Ok(text) => (text, session.metadata().map_or(0o644, |meta| meta.permissions().mode() & 0o777)),
@@ -159,10 +175,78 @@ pub fn set_scale(percent: i64) -> Result<(), String> {
     if updated != text && !(text.is_empty() && percent == 100) {
         write_atomic(&session, updated.as_bytes(), mode)?;
     }
+    Ok(())
+}
+
+/// The configuration directory of the process that owns a name on this session bus.
+fn bus_owner_config(name: &str) -> Option<PathBuf> {
+    let out = Command::new("gdbus")
+        .args(["call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus"])
+        .args(["--method", "org.freedesktop.DBus.GetConnectionUnixProcessID", name])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    let pid: String = String::from_utf8_lossy(&out.stdout).chars().filter(char::is_ascii_digit).skip(2).collect(); // "(uint32 N,)"
+    let environ = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+    let value = |key: &str| environ.split(|b| *b == 0).find_map(|v| v.strip_prefix(key.as_bytes())).map(|v| PathBuf::from(String::from_utf8_lossy(v).into_owned()));
+    value("XDG_CONFIG_HOME=").filter(|p| !p.as_os_str().is_empty()).or_else(|| value("HOME=").map(|home| home.join(".config")))
+}
+
+/// Settings services on this bus may belong to another login (a test, another profile): leave those alone.
+fn ours(name: &str) -> bool {
+    let clean = |p: &Path| p.components().collect::<PathBuf>();
+    config_home().ok().map(|c| clean(&c)).is_some_and(|c| bus_owner_config(name).map(|p| clean(&p)) == Some(c))
+}
+
+/// The DoroShell frame pixmaps are drawn at the saved scale, so the theme program draws them again.
+fn redraw_frame() -> Result<(), String> {
+    let theme = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("doroshell-theme");
+    let status = Command::new(&theme).arg("--status").stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| format!("Cannot run {}: {e}", theme.display()))?;
+    let status: Value = serde_json::from_slice(&status.stdout).unwrap_or_default();
+    let Some(preset) = status["preset"].as_str().filter(|_| status["managed"] == true && status["pending"] == false) else { return Ok(()) };
+    let out = Command::new(&theme).args(["--apply", preset]).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(format!("Window frame not redrawn: {}", String::from_utf8_lossy(&out.stderr).trim()))
+    }
+}
+
+fn title_property(args: &[&str]) -> Option<String> {
+    let out = Command::new("xfconf-query").args(["-c", "xfwm4", "-p", "/general/title_font"]).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_string())
+}
+
+/// "Sans Bold 9" at 150% gives "Sans Bold 18px": points (at 96 dpi) or pixels, times the scale.
+/// Pixels keep titles right whatever resolution Xfwm4 started with.
+pub fn title_font(base: &str, percent: i64) -> String {
+    let (name, size) = base.rsplit_once(' ').unwrap_or((base, ""));
+    let pixels = size.strip_suffix("px").and_then(|n| n.parse::<f64>().ok()).or_else(|| size.parse::<f64>().ok().map(|points| points * 96.0 / 72.0));
+    let (name, pixels) = pixels.filter(|p| *p > 0.0).map_or((base, 12.0), |p| (name, p));
+    format!("{name} {}px", (pixels * percent as f64 / 100.0).round())
+}
+
+/// Xfwm4 titles use their own font setting. The font chosen at 100% is kept to return to; one changed
+/// elsewhere since DoroShell last set it becomes the new 100% choice.
+fn scale_title_font(percent: i64) -> Result<(), String> {
+    let current = title_property(&[]);
+    if !ours("org.xfce.Xfconf") {
+        return Ok(());
+    }
     let mut saved = load();
-    saved.insert("scale".into(), json!(percent));
-    store(&saved)?;
-    set_xft_dpi(96 * percent / 100)
+    let record = saved.get("titleFont").cloned().unwrap_or_default();
+    let base = if record["after"].as_str().is_some() && record["after"].as_str() == current.as_deref() { record["before"].as_str().map(String::from) } else { current.clone() };
+    let wanted = if percent == 100 { base.clone() } else { Some(title_font(base.as_deref().unwrap_or("Sans Bold 9"), percent)) };
+    if wanted != current {
+        let set = match &wanted {
+            Some(font) => title_property(&["--create", "-t", "string", "-s", font]),
+            None => title_property(&["-r"]),
+        };
+        set.ok_or("Cannot change the window title font")?;
+    }
+    saved.insert("titleFont".into(), json!({"before": base, "after": wanted}));
+    store(&saved)
 }
 
 #[cfg(test)]
@@ -173,11 +257,21 @@ mod tests {
     fn environment_edit_keeps_everything_else_and_is_repeatable() {
         let original = "[General]\n__userfile__=true\n\n[Environment]\nGTK_CSD=0\nQT_FONT_DPI=96\n\n[Mouse]\ncursor_size=30\n";
         let scaled = with_environment(original, 250);
-        assert_eq!(scaled, "[General]\n__userfile__=true\n\n[Environment]\nGTK_CSD=0\nQT_FONT_DPI=240\nWINIT_X11_SCALE_FACTOR=2.5\nGDK_SCALE=2\nGDK_DPI_SCALE=0.5\n\n[Mouse]\ncursor_size=30\n");
+        assert_eq!(scaled, "[General]\n__userfile__=true\n\n[Environment]\nGTK_CSD=0\nQT_FONT_DPI=240\nGDK_SCALE=2\nGDK_DPI_SCALE=0.5\n\n[Mouse]\ncursor_size=30\n");
+        let older = "[Environment]\nQT_FONT_DPI=144\nWINIT_X11_SCALE_FACTOR=1.5\n";
+        assert_eq!(with_environment(older, 150), "[Environment]\nQT_FONT_DPI=144\n", "an earlier release's winit pin is removed");
         assert_eq!(with_environment(&scaled, 250), scaled, "applying twice changes nothing");
-        assert_eq!(with_environment(&scaled, 125), "[General]\n__userfile__=true\n\n[Environment]\nGTK_CSD=0\nQT_FONT_DPI=120\nWINIT_X11_SCALE_FACTOR=1.25\n\n[Mouse]\ncursor_size=30\n");
+        assert_eq!(with_environment(&scaled, 125), "[General]\n__userfile__=true\n\n[Environment]\nGTK_CSD=0\nQT_FONT_DPI=120\n\n[Mouse]\ncursor_size=30\n");
         assert_eq!(with_environment(&scaled, 100), "[General]\n__userfile__=true\n\n[Environment]\nGTK_CSD=0\n\n[Mouse]\ncursor_size=30\n", "100% removes only our variables");
-        assert_eq!(with_environment("[General]\na=1\n", 150), "[General]\na=1\n\n[Environment]\nQT_FONT_DPI=144\nWINIT_X11_SCALE_FACTOR=1.5\n");
+        assert_eq!(with_environment("[General]\na=1\n", 150), "[General]\na=1\n\n[Environment]\nQT_FONT_DPI=144\n");
         assert_eq!(with_environment("", 100), "\n");
+    }
+
+    #[test]
+    fn title_font_scales_points_and_pixels() {
+        assert_eq!(title_font("Sans Bold 9", 150), "Sans Bold 18px");
+        assert_eq!(title_font("Noto Sans 10.5", 200), "Noto Sans 28px");
+        assert_eq!(title_font("Sans Bold 18px", 125), "Sans Bold 23px");
+        assert_eq!(title_font("Cantarell", 200), "Cantarell 24px", "no size: the 9-point default");
     }
 }

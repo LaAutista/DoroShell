@@ -75,7 +75,8 @@ fn render(file: &str, mut p: Palette, glass: bool) -> String {
 }
 
 /// `legacy` reproduces the C++ inventory (Openbox) so that its receipts verify and restore.
-pub fn edits(preset: &str, legacy: bool) -> Res<Vec<Edit>> {
+/// Every managed file and setting for a preset; `scale` sizes the Xfwm4 frame (1.0 = 100%).
+pub fn edits(preset: &str, legacy: bool, scale: f32) -> Res<Vec<Edit>> {
     let p = palette(preset)?;
     let mut all = Vec::new();
     let mut file = |name: String, bytes: &[u8]| {
@@ -98,7 +99,7 @@ pub fn edits(preset: &str, legacy: bool) -> Res<Vec<Edit>> {
     } else {
         let dir = format!(".local/share/themes/{WM_THEME}/xfwm4/");
         file(format!("{dir}themerc"), render("xfwm4-themerc", p.clone(), false).as_bytes());
-        for (name, bytes) in xfwm4::pixmaps(&p) {
+        for (name, bytes) in xfwm4::pixmaps(&p, scale) {
             file(format!("{dir}{name}.xpm"), &bytes);
         }
     }
@@ -148,7 +149,7 @@ pub fn edits(preset: &str, legacy: bool) -> Res<Vec<Edit>> {
 }
 
 pub fn generate(preset: &str, destination: &str) -> Res<()> {
-    let plan = edits(preset, false)?;
+    let plan = edits(preset, false, 1.0)?;
     let root = std::path::absolute(destination).map_err(|_| "Choose a new output directory.")?;
     if root.symlink_metadata().is_ok() {
         return Err("Choose a new output directory.".into());

@@ -375,6 +375,10 @@ fn restore() -> i32 {
         code = 1;
     };
     let scale = saved::scale();
+    // Variables an earlier release wrote are brought up to date for the next login.
+    if let Err(error) = saved::write_environment(scale) {
+        note(error);
+    }
     if scale != 100 {
         if let Err(error) = saved::set_xft_dpi(96 * scale / 100) {
             note(error);

@@ -4,6 +4,11 @@
 
 Click the red × beside a window in a taskbar group to close just that window. The application can still ask you to save your work.
 
+UI scale now reaches more of the desktop. Start opens at the chosen size instead of cutting off its
+buttons, window title bars and their buttons grow with the scale, and DoroShell windows such as Start
+follow a scale change without signing out. The taskbar, desktop, folders and other Qt programs still
+pick up a new scale at the next login.
+
 ## 0.3.0-rc.2 — Start menu
 
 Restore the original Start menu spacing, icons, portrait frame and grouped folder links across all four palettes.

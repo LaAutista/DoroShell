@@ -52,7 +52,11 @@ const GLYPHS: [(&str, [&str; 8]); 9] = [
     ("stick-toggled", ["..####..", ".######.", "########", "########", "########", "########", ".######.", "..####.."]),
 ];
 
-pub fn pixmaps(p: &Palette) -> Vec<(String, Vec<u8>)> {
+/// The frame pieces at a UI scale (1.0 = 100%); lines stay one pixel wide.
+pub fn pixmaps(p: &Palette, scale: f32) -> Vec<(String, Vec<u8>)> {
+    let px = |n: usize| (n as f32 * scale).round() as usize;
+    let (title_h, edge_w, button_w, glyph_w, inset_x, inset_y) = (px(TITLE), px(EDGE), px(BUTTON), px(8), px(2), px(4));
+    let (glyph_x, glyph_y) = ((button_w - glyph_w) / 2, (title_h - glyph_w) / 2);
     let c = |role: &str| rgb(&p[role]);
     let (window, selection, base) = (c("window"), c("selection"), c("base"));
     let border = |active: bool| if active { c("accent") } else { c("edge") };
@@ -63,7 +67,7 @@ pub fn pixmaps(p: &Palette) -> Vec<(String, Vec<u8>)> {
             border(active)
         } else if active {
             let t = (y - 1) as u32;
-            let n = (TITLE - 2) as u32;
+            let n = (title_h - 2) as u32;
             [0, 1, 2].map(|i| ((window[i] as u32 * (n - t) + selection[i] as u32 * t + n / 2) / n) as u8)
         } else {
             window
@@ -75,20 +79,20 @@ pub fn pixmaps(p: &Palette) -> Vec<(String, Vec<u8>)> {
     };
     for (state, a) in [("active", true), ("inactive", false)] {
         for n in 1..=5 {
-            add(format!("title-{n}-{state}"), 8, TITLE, &|_, y| title(a, y));
+            add(format!("title-{n}-{state}"), 8, title_h, &|_, y| title(a, y));
         }
-        for (side, edge) in [("left", 0), ("right", EDGE - 1)] {
-            add(format!("top-{side}-{state}"), EDGE, TITLE, &|x, y| if x == edge { border(a) } else { title(a, y) });
-            add(format!("{side}-{state}"), EDGE, 8, &|x, _| if x == edge { border(a) } else { fill(a) });
-            add(format!("bottom-{side}-{state}"), EDGE, EDGE, &|x, y| {
-                if x == edge || y == EDGE - 1 {
+        for (side, edge) in [("left", 0), ("right", edge_w - 1)] {
+            add(format!("top-{side}-{state}"), edge_w, title_h, &|x, y| if x == edge { border(a) } else { title(a, y) });
+            add(format!("{side}-{state}"), edge_w, 8, &|x, _| if x == edge { border(a) } else { fill(a) });
+            add(format!("bottom-{side}-{state}"), edge_w, edge_w, &|x, y| {
+                if x == edge || y == edge_w - 1 {
                     border(a)
                 } else {
                     fill(a)
                 }
             });
         }
-        add(format!("bottom-{state}"), 8, EDGE, &|_, y| if y == EDGE - 1 { border(a) } else { fill(a) });
+        add(format!("bottom-{state}"), 8, edge_w, &|_, y| if y == edge_w - 1 { border(a) } else { fill(a) });
     }
     for (name, glyph) in GLYPHS {
         for state in ["active", "inactive", "prelight", "pressed"] {
@@ -97,14 +101,15 @@ pub fn pixmaps(p: &Palette) -> Vec<(String, Vec<u8>)> {
                 "pressed" => base,
                 _ => c("ink"),
             };
-            add(format!("{name}-{state}"), BUTTON, TITLE, &|x, y| {
-                let boxed = (2..BUTTON - 2).contains(&x) && (4..TITLE - 4).contains(&y);
-                if (7..15).contains(&x) && (8..16).contains(&y) && glyph[y - 8].as_bytes()[x - 7] == b'#' {
+            add(format!("{name}-{state}"), button_w, title_h, &|x, y| {
+                let boxed = (inset_x..button_w - inset_x).contains(&x) && (inset_y..title_h - inset_y).contains(&y);
+                let inside = (glyph_x..glyph_x + glyph_w).contains(&x) && (glyph_y..glyph_y + glyph_w).contains(&y);
+                if inside && glyph[(y - glyph_y) * 8 / glyph_w].as_bytes()[(x - glyph_x) * 8 / glyph_w] == b'#' {
                     ink
                 } else if boxed && state == "pressed" {
                     c("accent")
                 } else if boxed && state == "prelight" {
-                    if x == 2 || x == BUTTON - 3 || y == 4 || y == TITLE - 5 {
+                    if x == inset_x || x == button_w - inset_x - 1 || y == inset_y || y == title_h - inset_y - 1 {
                         c("edge")
                     } else {
                         base

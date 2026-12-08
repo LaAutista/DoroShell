@@ -319,8 +319,8 @@ fn legacy_receipt(receipt: &Map<String, Value>) -> bool {
     receipt.get("backup").is_some_and(|b| b.get(".config/openbox/rc.xml").is_some())
 }
 
-fn plan(preset: &str, restore: bool, from: &States, previous: &State, wm_from: Option<&Option<String>>) -> Res<Plan> {
-    let wanted = edits(preset, false)?;
+fn plan(preset: &str, restore: bool, from: &States, previous: &State, wm_from: Option<&Option<String>>, scale: f32) -> Res<Plan> {
+    let wanted = edits(preset, false, scale)?;
     let names = paths(&wanted);
     let state = |name: &str| from.get(name).ok_or(INVENTORY);
     let mut backup = States::new();
@@ -337,7 +337,7 @@ fn plan(preset: &str, restore: bool, from: &States, previous: &State, wm_from: O
         if prior.contains_key("version") && !is(prior.get("version"), 1.0) {
             return Err("Unsupported theme receipt version.".into());
         }
-        let mut old = edits(&preset_from(&prior)?, legacy_receipt(&prior))?;
+        let mut old = edits(&preset_from(&prior)?, legacy_receipt(&prior), 1.0)?;
         // Stylesheets changed between releases: what an older release installed is what the receipt says it installed.
         let recorded = prior.get("edits").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
         for (e, record) in old.iter_mut().zip(recorded).filter(|(e, _)| e.kind == "file") {
@@ -445,9 +445,16 @@ pub fn status(home: &str) -> Res<Value> {
     }))
 }
 
+/// The UI scale saved by doroshell-display (100% when unset or unreadable).
+pub fn ui_scale(home: &str) -> f32 {
+    let saved = fs::read(format!("{home}/.config/doroshell/display.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let percent = saved.and_then(|v| v.get("scale")?.as_i64()).filter(|p| (100..=300).contains(p) && p % 25 == 0);
+    percent.unwrap_or(100) as f32 / 100.0
+}
+
 pub fn change(home: &str, preset: &str, preview: bool, restore: bool, wm: &dyn Wm) -> Res<Vec<String>> {
-    let new_names = paths(&edits(preset, false)?);
-    let old_names = paths(&edits(preset, true)?);
+    let new_names = paths(&edits(preset, false, 1.0)?);
+    let old_names = paths(&edits(preset, true, 1.0)?);
     let union: BTreeSet<String> = new_names.union(&old_names).cloned().collect();
     let _lock = if preview { None } else { Some(lock(home)?) };
     // The installer is mid-way through exchanging releases and owns the receipt until it finishes.
@@ -511,7 +518,7 @@ pub fn change(home: &str, preset: &str, preview: bool, restore: bool, wm: &dyn W
             history.insert("xfwm4".into(), json!({"before": before}));
         }
     }
-    let target = plan(preset, restore, &from, &original_manifest, wm_from.as_ref())?;
+    let target = plan(preset, restore, &from, &original_manifest, wm_from.as_ref(), ui_scale(home))?;
     // Dropping the receipt now would leave a running Xfwm4 on a theme that is about to be deleted, with nothing left to undo it.
     if let (true, true, Err(reason)) = (restore, target.wm_wanted, &wm_now) {
         if reason != NO_XFCONF {
@@ -527,7 +534,7 @@ pub fn change(home: &str, preset: &str, preview: bool, restore: bool, wm: &dyn W
     }
     // What the interrupted C++ run may already have written to the Openbox files.
     let cxx = if names.len() > new_names.len() && !restore {
-        image(&edits(preset, true)?, from.clone(), false).unwrap_or_default()
+        image(&edits(preset, true, 1.0)?, from.clone(), false).unwrap_or_default()
     } else {
         States::new()
     };

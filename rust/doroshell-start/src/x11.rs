@@ -22,6 +22,23 @@ fn cardinals(connection: &RustConnection, window: Window, property: u32, kind: i
 pub struct Screen {
     pub work: (i32, i32, i32, i32),
     pub monitor: (i32, i32, i32, i32),
+    /// The scale winit gives a new window: WINIT_X11_SCALE_FACTOR, else Xft.dpi / 96.
+    pub scale: f32,
+}
+
+/// The scale a winit window started now would get.
+pub fn ui_scale() -> f32 {
+    x11rb::connect(None).map_or(1.0, |(connection, number)| scale(&connection, connection.setup().roots[number].root))
+}
+
+fn scale(connection: &RustConnection, root: Window) -> f32 {
+    let numeric = std::env::var("WINIT_X11_SCALE_FACTOR").ok().and_then(|v| v.parse::<f32>().ok()).filter(|s| s.is_finite() && *s > 0.0);
+    let xft = || {
+        let reply = connection.get_property(false, root, AtomEnum::RESOURCE_MANAGER, AtomEnum::STRING, 0, u32::MAX / 4).ok()?.reply().ok()?;
+        let dpi = String::from_utf8_lossy(&reply.value).lines().find_map(|line| line.strip_prefix("Xft.dpi:")?.trim().parse::<f32>().ok())?;
+        Some(dpi / 96.0).filter(|s| *s > 0.0)
+    };
+    numeric.or_else(xft).unwrap_or(1.0)
 }
 
 pub fn screen() -> Option<Screen> {
@@ -39,7 +56,7 @@ pub fn screen() -> Option<Screen> {
     let area = area.map_or(monitor, |a| (a[0] as i32, a[1] as i32, a[2] as i32, a[3] as i32));
     let (x, y) = (area.0.max(monitor.0), area.1.max(monitor.1));
     let (right, bottom) = ((area.0 + area.2).min(monitor.0 + monitor.2), (area.1 + area.3).min(monitor.1 + monitor.3));
-    Some(Screen { work: (x, y, right - x, bottom - y), monitor })
+    Some(Screen { work: (x, y, right - x, bottom - y), monitor, scale: scale(&connection, root.root) })
 }
 
 /// Rows of a rounded rectangle, as the Shape extension wants them.
