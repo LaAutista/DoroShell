@@ -40,16 +40,33 @@ impl Xfconf {
     }
 }
 /// The configuration directory of the process that owns org.xfce.Xfconf on this session bus.
-fn daemon_config() -> Option<PathBuf> {
+fn daemon_config(name: &str) -> Option<PathBuf> {
     let out = Command::new("gdbus")
         .args(["call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus"])
-        .args(["--method", "org.freedesktop.DBus.GetConnectionUnixProcessID", "org.xfce.Xfconf"])
+        .args(["--method", "org.freedesktop.DBus.GetConnectionUnixProcessID", name])
         .stdin(Stdio::null())
         .output()
         .ok()?;
     let pid: String = String::from_utf8_lossy(&out.stdout).chars().filter(char::is_ascii_digit).skip(2).collect(); // "(uint32 N,)"
     let environ = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
     config_dir(environ.split(|b| *b == 0).filter_map(|v| std::str::from_utf8(v).ok()))
+}
+
+/// The panel reads its stylesheet only at start, so a theme change restarts it in this home's LXQt session.
+pub fn restart_panel(home: &str) {
+    let clean = |p: &Path| p.components().collect::<PathBuf>();
+    if daemon_config("org.lxqt.session").map(|p| clean(&p)) != Some(clean(&Path::new(home).join(".config"))) {
+        return;
+    }
+    for method in ["stopModule", "startModule"] {
+        let _ = Command::new("gdbus")
+            .args(["call", "--session", "--dest", "org.lxqt.session", "--object-path", "/LXQtSession"])
+            .args(["--method", &format!("org.lxqt.session.{method}"), "lxqt-panel.desktop"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .status();
+        std::thread::sleep(std::time::Duration::from_millis(800));
+    }
 }
 
 pub fn config_dir<'a>(environ: impl Iterator<Item = &'a str>) -> Option<PathBuf> {
@@ -70,7 +87,7 @@ impl Wm for Xfconf {
         let out = Self::query(&[])?;
         // The query above started the daemon if needed; a bus from another profile must not be changed.
         let clean = |p: &Path| p.components().collect::<PathBuf>();
-        if daemon_config().map(|p| clean(&p)) != Some(clean(&Path::new(&self.0).join(".config"))) {
+        if daemon_config("org.xfce.Xfconf").map(|p| clean(&p)) != Some(clean(&Path::new(&self.0).join(".config"))) {
             return Err(OTHER_SESSION.into());
         }
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_string();

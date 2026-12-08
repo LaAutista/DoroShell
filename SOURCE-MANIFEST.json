@@ -1276,8 +1276,8 @@
     },
     {
       "path": "rust/doroshell-theme/src/main.rs",
-      "sha256": "7c60741cadc574fd0c6fc35880c4a83198f33af173a1fca624659903c05c189b",
-      "size": 1924,
+      "sha256": "a1fab5fce3d3c77fac3bc3d0ac11ad86383c0a80728c99e5fbc78de04dbd5663",
+      "size": 2141,
       "mode": "0o644"
     },
     {
@@ -1294,8 +1294,8 @@
     },
     {
       "path": "rust/doroshell-theme/src/transaction.rs",
-      "sha256": "e461871804bf53db3ba4e937d117e4ca3dea81a17b7f5528028ea18c10745c9c",
-      "size": 24608,
+      "sha256": "9ad3e5a892a4043622ded61b37e576e2db7b57ad00c4982d7a70a265b1886fd1",
+      "size": 25416,
       "mode": "0o644"
     },
     {

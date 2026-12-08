@@ -31,10 +31,15 @@ fn run(args: &[&str]) -> Res<Option<String>> {
             palette::generate(preset, destination)?;
             return Ok(Some(String::new()));
         }
-        ["--plan" | "--apply", preset] => {
-            { let h = home()?; transaction::change(&h, preset, args[0] == "--plan", false, &transaction::Xfconf(h.clone())) }?.join("\n")
+        ["--plan" | "--apply" | "--restore", ..] if args.len() == if args[0] == "--restore" { 1 } else { 2 } => {
+            let h = home()?;
+            let (preview, restore) = (args[0] == "--plan", args[0] == "--restore");
+            let out = transaction::change(&h, args.get(1).copied().unwrap_or("windows"), preview, restore, &transaction::Xfconf(h.clone()))?;
+            if !preview && out.iter().any(|name| name.contains("panel-theme")) {
+                transaction::restart_panel(&h);
+            }
+            out.join("\n")
         }
-        ["--restore"] => { let h = home()?; transaction::change(&h, "windows", false, true, &transaction::Xfconf(h.clone())) }?.join("\n"),
         _ => return Ok(None),
     }))
 }
