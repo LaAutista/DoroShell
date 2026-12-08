@@ -1,0 +1,843 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Wi-Fi & Network chooser: wired adapters, nearby Wi-Fi, and the prompts for joining them.
+import { ListView } from "std-widgets.slint";
+
+export struct WifiRow {
+    text: string,
+    strength: int,
+    label: string,
+}
+
+export struct WireRow {
+    name: string,
+    state: string,
+    action: string,
+    enabled: bool,
+}
+
+export struct MenuEntry {
+    text: string,
+    enabled: bool,
+}
+
+// The DoroShell theme palette (~/.config/doroshell/theme.conf), "windows" by default.
+export global Theme {
+    in property <color> base: #fff5fb;
+    in property <color> window: #f4dce9;
+    in property <color> ink: #351329;
+    in property <color> edge: #b9799e;
+    in property <color> selection: #edafd2;
+}
+
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> primary;
+    in property <bool> link;
+    // True while a menu or prompt covers this control: it stops taking input.
+    in property <bool> blocked;
+    callback clicked();
+    public function grab() {
+        scope.focus();
+    }
+
+    property <bool> live: enabled && !blocked;
+    min-width: label.preferred-width + 20px;
+    height: 28px;
+    horizontal-stretch: 0;
+    border-radius: 4px;
+    border-width: scope.has-focus ? 2px : link ? 0px : 1px;
+    border-color: Theme.edge;
+    background: link ? transparent : @linear-gradient(180deg, Theme.base 0%, (primary ? Theme.selection : Theme.window) 100%);
+    opacity: enabled ? 1 : 0.5;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => {
+        if (live) {
+            clicked();
+        }
+    }
+    label := Text {
+        text: root.text;
+        color: Theme.ink;
+        font-weight: primary ? 700 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    if link: Rectangle {
+        x: 10px;
+        y: parent.height - 6px;
+        width: parent.width - 20px;
+        height: 1px;
+        background: Theme.ink;
+    }
+    scope := FocusScope {
+        enabled: live;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        TouchArea {
+            enabled: live;
+            clicked => {
+                root.clicked();
+            }
+        }
+    }
+}
+
+component Check inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    // True while a menu or prompt covers this control: it stops taking input.
+    in property <bool> blocked;
+    in property <bool> checked;
+    callback toggled(on: bool);
+
+    property <bool> live: enabled && !blocked;
+    function flip() {
+        toggled(!checked);
+    }
+    min-width: 26px + label.preferred-width;
+    height: 24px;
+    horizontal-stretch: 0;
+    opacity: enabled ? 1 : 0.5;
+    accessible-role: checkbox;
+    accessible-label: text;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-enabled: enabled;
+    accessible-action-default => {
+        if (live) {
+            flip();
+        }
+    }
+    Rectangle {
+        x: 1px;
+        y: 4px;
+        width: 16px;
+        height: 16px;
+        border-radius: 3px;
+        border-width: scope.has-focus ? 2px : 1px;
+        border-color: Theme.edge;
+        background: Theme.base;
+        if checked: Rectangle {
+            x: 4px;
+            y: 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 2px;
+            background: Theme.ink;
+        }
+    }
+
+    label := Text {
+        x: 24px;
+        text: root.text;
+        color: Theme.ink;
+        vertical-alignment: center;
+    }
+
+    scope := FocusScope {
+        enabled: live;
+        key-pressed(event) => {
+            if (event.text == " ") {
+                flip();
+                return accept;
+            }
+            reject
+        }
+        TouchArea {
+            enabled: live;
+            clicked => {
+                flip();
+            }
+        }
+    }
+}
+
+component Field inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <bool> password;
+    in property <string> label;
+    callback edited();
+    callback accepted();
+    public function grab() {
+        input.focus();
+    }
+
+    height: 30px;
+    border-radius: 4px;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: Theme.edge;
+    background: Theme.base;
+    clip: true;
+    input := TextInput {
+        x: 7px;
+        width: parent.width - 14px;
+        vertical-alignment: center;
+        color: Theme.ink;
+        single-line: true;
+        input-type: root.password ? InputType.password : InputType.text;
+        accessible-label: root.label;
+        edited => {
+            root.edited();
+        }
+        accepted => {
+            root.accepted();
+        }
+    }
+}
+
+component Group inherits Rectangle {
+    in property <string> title;
+    VerticalLayout {
+        spacing: 3px;
+        Text {
+            text: root.title;
+            color: Theme.ink;
+            font-weight: 700;
+        }
+
+        Rectangle {
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.edge;
+            background: Theme.base;
+            clip: true;
+            @children
+        }
+    }
+}
+
+export component Network inherits Window {
+    in property <[WireRow]> wires;
+    in property <string> wires-placeholder;
+    in property <image> wire-icon;
+    in property <image> window-icon;
+    in property <[WifiRow]> wifi;
+    in property <string> wifi-placeholder;
+    in-out property <int> current-wire: -1;
+    in-out property <int> current-wifi: -1;
+    in property <bool> radio-on;
+    in property <bool> radio-enabled;
+    in property <bool> scan-enabled;
+    in property <string> join-text: "Connect";
+    in property <bool> join-enabled;
+    in property <bool> change-visible;
+    in property <bool> change-enabled;
+    in property <[string]> extras;
+    in property <string> feedback;
+    in property <[MenuEntry]> menu;
+    in property <length> menu-x;
+    in property <length> menu-y;
+    in-out property <bool> menu-open;
+    in-out property <int> menu-current;
+    // "": none, else "password", "forget", "hotspot" or "hidden".
+    in-out property <string> dialog;
+    in property <string> dialog-title;
+    in property <string> dialog-heading;
+    in property <string> dialog-text;
+    in property <string> dialog-hint;
+    in property <string> dialog-ok;
+    in property <bool> dialog-ok-enabled;
+    in-out property <string> dialog-name;
+    in-out property <string> dialog-secret;
+    in-out property <bool> dialog-show;
+    in-out property <int> dialog-security;
+    callback select-wifi();
+    callback activate-wifi(index: int);
+    callback menu-wifi(index: int, x: length, y: length);
+    callback activate-wire(index: int);
+    callback wire-action(index: int);
+    callback menu-wire(index: int, x: length, y: length);
+    callback toggle-radio(on: bool);
+    callback rescan();
+    callback join();
+    callback change();
+    callback extra(index: int);
+    callback hidden();
+    callback advanced();
+    callback menu-pick(index: int);
+    callback dialog-edited();
+    callback dialog-accept();
+    callback dialog-cancel();
+    // Asked from the D-Bus thread when NetworkManager reports a change.
+    callback refresh();
+
+    title: "Wi-Fi & Network";
+    icon: window-icon;
+    preferred-width: 455px;
+    preferred-height: 450px;
+    min-width: 380px;
+    min-height: 380px;
+    default-font-size: 13px;
+    background: @linear-gradient(135deg, Theme.base 0%, Theme.window 100%);
+    forward-focus: wifi-keys;
+
+    property <length> wifi-row: 34px;
+    property <length> wire-row: 44px;
+    property <bool> modal: menu-open || dialog != "";
+    property <[string]> securities: ["No password", "WPA / WPA2 Personal", "WPA3 Personal"];
+    property <bool> wants-secret: dialog == "password" || dialog == "hotspot" || (dialog == "hidden" && dialog-security > 0);
+    function close-menu() {
+        menu-open = false;
+        wifi-keys.focus();
+    }
+    function end-dialog(accept: bool) {
+        if (accept) {
+            dialog-accept();
+        } else {
+            dialog-cancel();
+        }
+        wifi-keys.focus();
+    }
+
+    function move-wifi(step: int) {
+        if (wifi.length == 0) {
+            return;
+        }
+        current-wifi = max(0, min(wifi.length - 1, current-wifi + step));
+        // Keep the selected row inside the visible part of the list.
+        if (current-wifi * wifi-row < -wifi-list.content-y) {
+            wifi-list.content-y = -current-wifi * wifi-row;
+        } else if ((current-wifi + 1) * wifi-row > wifi-list.visible-height - wifi-list.content-y) {
+            wifi-list.content-y = wifi-list.visible-height - (current-wifi + 1) * wifi-row;
+        }
+        select-wifi();
+    }
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        Group {
+            title: "Wired network";
+            height: 22px + min(100px, max(1, wires.length) * wire-row + 2px);
+            wire-keys := FocusScope {
+                enabled: !modal && wires.length > 0;
+                key-pressed(event) => {
+                    if (event.text == Key.DownArrow) {
+                        current-wire = min(wires.length - 1, current-wire + 1);
+                    } else if (event.text == Key.UpArrow) {
+                        current-wire = max(0, current-wire - 1);
+                    } else if (event.text == Key.Return && current-wire >= 0) {
+                        activate-wire(current-wire);
+                    } else if (event.text == Key.Menu && current-wire >= 0) {
+                        menu-wire(current-wire, self.absolute-position.x + 12px, self.absolute-position.y + (current-wire + 1) * wire-row);
+                    } else {
+                        return reject;
+                    }
+                    accept
+                }
+                ListView {
+                    for wire[index] in wires: Rectangle {
+                        height: wire-row;
+                        accessible-role: list-item;
+                        accessible-label: wire.name + ", " + wire.state;
+                        Rectangle {
+                            x: 3px;
+                            y: 2px;
+                            width: parent.width - 6px;
+                            height: parent.height - 4px;
+                            border-radius: 4px;
+                            border-width: index == current-wire && wire-keys.has-focus ? 1px : 0px;
+                            border-color: Theme.edge;
+                            background: index == current-wire ? Theme.selection : transparent;
+                        }
+
+                        wire-touch := TouchArea {
+                            enabled: !modal;
+                            clicked => {
+                                current-wire = index;
+                                wire-keys.focus();
+                            }
+                            double-clicked => {
+                                activate-wire(index);
+                            }
+                            pointer-event(event) => {
+                                if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                                    current-wire = index;
+                                    menu-wire(index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 8px;
+                            Image {
+                                width: 32px;
+                                source: wire-icon;
+                            }
+
+                            Text {
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                                text: wire.name + "\n" + wire.state;
+                                color: Theme.ink;
+                                overflow: elide;
+                            }
+
+                            if wire.action != "": VerticalLayout {
+                                alignment: center;
+                                Btn {
+                                    text: wire.action;
+                                    blocked: modal;
+                                    enabled: wire.enabled;
+                                    clicked => {
+                                        wire-action(index);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if wires.length == 0: Text {
+                    x: 10px;
+                    width: parent.width - 20px;
+                    vertical-alignment: center;
+                    text: wires-placeholder;
+                    color: Theme.ink;
+                    opacity: 0.7;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            Check {
+                text: "Wi-Fi on";
+                blocked: modal;
+                checked: radio-on;
+                enabled: radio-enabled;
+                toggled(on) => {
+                    toggle-radio(on);
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            Btn {
+                text: "Rescan";
+                blocked: modal;
+                enabled: scan-enabled;
+                clicked => {
+                    rescan();
+                }
+            }
+        }
+
+        Group {
+            title: "Available Wi-Fi";
+            vertical-stretch: 1;
+            wifi-keys := FocusScope {
+                enabled: !modal;
+                key-pressed(event) => {
+                    if (event.text == Key.DownArrow) {
+                        move-wifi(1);
+                    } else if (event.text == Key.UpArrow) {
+                        move-wifi(-1);
+                    } else if (event.text == Key.Return && current-wifi >= 0) {
+                        activate-wifi(current-wifi);
+                    } else if (event.text == Key.Menu && current-wifi >= 0) {
+                        menu-wifi(current-wifi, self.absolute-position.x + 12px, self.absolute-position.y + (current-wifi + 1) * wifi-row + wifi-list.content-y);
+                    } else {
+                        return reject;
+                    }
+                    accept
+                }
+                wifi-list := ListView {
+                    for network[index] in wifi: Rectangle {
+                        height: wifi-row;
+                        accessible-role: list-item;
+                        accessible-label: network.label;
+                        Rectangle {
+                            x: 3px;
+                            y: 2px;
+                            width: parent.width - 6px;
+                            height: parent.height - 4px;
+                            border-radius: 4px;
+                            border-width: index == current-wifi && wifi-keys.has-focus ? 1px : 0px;
+                            border-color: Theme.edge;
+                            background: index == current-wifi ? Theme.selection : touch.has-hover ? Theme.window : transparent;
+                        }
+
+                        // Four signal bars, one per quarter of the strength.
+                        for bar in 4: Rectangle {
+                            x: 10px + bar * 7px;
+                            y: parent.height - 6px - self.height;
+                            width: 5px;
+                            height: 5px + bar * 5px;
+                            background: network.strength > bar * 25 ? #258321 : #a49ba0;
+                        }
+                        Text {
+                            x: 46px;
+                            width: parent.width - 54px;
+                            vertical-alignment: center;
+                            text: network.text;
+                            color: Theme.ink;
+                            overflow: elide;
+                        }
+
+                        touch := TouchArea {
+                            enabled: !modal;
+                            clicked => {
+                                current-wifi = index;
+                                wifi-keys.focus();
+                                select-wifi();
+                            }
+                            double-clicked => {
+                                activate-wifi(index);
+                            }
+                            pointer-event(event) => {
+                                if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                                    current-wifi = index;
+                                    select-wifi();
+                                    menu-wifi(index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if wifi.length == 0: Text {
+                    x: 10px;
+                    y: 8px;
+                    width: parent.width - 20px;
+                    text: wifi-placeholder;
+                    color: Theme.ink;
+                    opacity: 0.7;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            if change-visible: VerticalLayout {
+                alignment: end;
+                Btn {
+                    text: "Change password…";
+                    blocked: modal;
+                    link: true;
+                    enabled: change-enabled;
+                    clicked => {
+                        change();
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: end;
+                spacing: 4px;
+                for label[index] in extras: Btn {
+                    text: label;
+                    blocked: modal;
+                    link: true;
+                    clicked => {
+                        extra(index);
+                    }
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            VerticalLayout {
+                alignment: end;
+                Btn {
+                    text: join-text;
+                    blocked: modal;
+                    primary: true;
+                    enabled: join-enabled;
+                    clicked => {
+                        join();
+                    }
+                }
+            }
+        }
+
+        if feedback != "": Text {
+            text: feedback;
+            color: Theme.ink;
+            wrap: word-wrap;
+            accessible-role: text;
+            accessible-label: feedback;
+        }
+
+        HorizontalLayout {
+            Btn {
+                text: "Hidden network…";
+                blocked: modal;
+                link: true;
+                enabled: scan-enabled;
+                clicked => {
+                    hidden();
+                }
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+
+            Btn {
+                text: "Advanced settings…";
+                blocked: modal;
+                link: true;
+                clicked => {
+                    advanced();
+                }
+            }
+        }
+    }
+
+    // Context menu of a row.
+    if menu-open: FocusScope {
+        init => {
+            self.focus();
+        }
+        key-pressed(event) => {
+            if (event.text == Key.DownArrow) {
+                menu-current = min(menu.length - 1, menu-current + 1);
+            } else if (event.text == Key.UpArrow) {
+                menu-current = max(0, menu-current - 1);
+            } else if (event.text == Key.Return || event.text == " ") {
+                if (menu[menu-current].enabled) {
+                    close-menu();
+                    menu-pick(menu-current);
+                }
+            } else if (event.text == Key.Escape) {
+                close-menu();
+            }
+            accept
+        }
+        TouchArea {
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    close-menu();
+                }
+            }
+        }
+
+        Rectangle {
+            x: max(0px, min(menu-x, root.width - self.width - 2px));
+            y: max(0px, min(menu-y, root.height - self.height - 2px));
+            width: 250px;
+            height: menu.length * 28px + 2px;
+            border-width: 1px;
+            border-color: Theme.edge;
+            background: Theme.base;
+            accessible-role: none;
+            for entry[index] in menu: Rectangle {
+                x: 1px;
+                y: 1px + index * 28px;
+                width: parent.width - 2px;
+                height: 28px;
+                background: entry.enabled && (index == menu-current || item.has-hover) ? Theme.selection : transparent;
+                accessible-role: button;
+                accessible-label: entry.text;
+                accessible-enabled: entry.enabled;
+                Text {
+                    x: 18px;
+                    width: parent.width - 26px;
+                    vertical-alignment: center;
+                    text: entry.text;
+                    color: Theme.ink;
+                    opacity: entry.enabled ? 1 : 0.5;
+                    overflow: elide;
+                }
+
+                item := TouchArea {
+                    enabled: entry.enabled;
+                    clicked => {
+                        close-menu();
+                        menu-pick(index);
+                    }
+                }
+            }
+        }
+    }
+
+    // Password, forget, hotspot and hidden-network prompts.
+    if dialog != "": FocusScope {
+        init => {
+            if (dialog == "forget") {
+                cancel.grab();
+            } else if (dialog == "password") {
+                secret.grab();
+            } else {
+                name.grab();
+            }
+        }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                end-dialog(false);
+            }
+            // Keys never reach the window underneath; Tab still moves between the fields.
+            event.text == Key.Tab || event.text == Key.Backtab ? reject : accept
+        }
+        Rectangle {
+            background: #00000050;
+            TouchArea { }
+        }
+
+        Rectangle {
+            width: min(root.width - 30px, 390px);
+            height: panel.preferred-height;
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: Theme.edge;
+            background: @linear-gradient(135deg, Theme.base 0%, Theme.window 100%);
+            accessible-role: none;
+            panel := VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+                Text {
+                    text: dialog-title;
+                    color: Theme.ink;
+                    font-size: 15px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+
+                if dialog-heading != "": Text {
+                    text: dialog-heading;
+                    color: Theme.ink;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: dialog-text;
+                    color: Theme.ink;
+                    wrap: word-wrap;
+                }
+
+                if dialog == "hotspot" || dialog == "hidden": Text {
+                    text: "Network name";
+                    color: Theme.ink;
+                }
+                name := Field {
+                    visible: dialog == "hotspot" || dialog == "hidden";
+                    height: self.visible ? 30px : 0px;
+                    label: "Network name";
+                    edited => {
+                        dialog-edited();
+                    }
+                    text <=> dialog-name;
+                }
+
+                if dialog == "hidden": VerticalLayout {
+                    for option[index] in securities: Check {
+                        text: option;
+                        checked: dialog-security == index;
+                        toggled => {
+                            dialog-security = index;
+                            dialog-edited();
+                        }
+                    }
+                }
+                if wants-secret && dialog != "password": Text {
+                    text: "Password";
+                    color: Theme.ink;
+                }
+                secret := Field {
+                    visible: wants-secret;
+                    height: self.visible ? 30px : 0px;
+                    label: "Wi-Fi password";
+                    password: !dialog-show;
+                    text <=> dialog-secret;
+                    edited => {
+                        dialog-edited();
+                    }
+                    accepted => {
+                        if (dialog-ok-enabled) {
+                            end-dialog(true);
+                        }
+                    }
+                }
+
+                if wants-secret: Check {
+                    text: "Show password";
+                    checked: dialog-show;
+                    toggled(on) => {
+                        dialog-show = on;
+                    }
+                }
+                if dialog-hint != "": Text {
+                    text: dialog-hint;
+                    color: Theme.ink;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+
+                    cancel := Btn {
+                        text: "Cancel";
+                        clicked => {
+                            end-dialog(false);
+                        }
+                    }
+
+                    Btn {
+                        text: dialog-ok;
+                        primary: true;
+                        enabled: dialog-ok-enabled;
+                        clicked => {
+                            end-dialog(true);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Shown instead of the chooser when the system bus cannot be reached.
+export component Failure inherits Window {
+    in property <string> message;
+    callback dismiss();
+    title: "NetworkManager is unavailable";
+    background: @linear-gradient(135deg, Theme.base 0%, Theme.window 100%);
+    default-font-size: 13px;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        Text {
+            text: "NetworkManager is unavailable";
+            color: Theme.ink;
+            font-weight: 700;
+        }
+
+        Text {
+            min-width: 320px;
+            text: message;
+            color: Theme.ink;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            alignment: end;
+            Btn {
+                text: "Close";
+                primary: true;
+                clicked => {
+                    dismiss();
+                }
+            }
+        }
+    }
+}

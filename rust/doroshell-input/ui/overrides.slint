@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Per-device mouse and touchpad overrides, with the link to the combined Keyboard and Mouse dialog.
+import { ComboBox } from "std-widgets.slint";
+
+// Own button and check box: the stock ones use the style's blue accent, not the Doro palette.
+component DoroButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> primary;
+    callback clicked();
+    height: 32px;
+    border-radius: 5px;
+    border-width: scope.has-focus ? 2px : 1px;
+    border-color: scope.has-focus ? #7b2f5b : #b75d91;
+    background: !enabled ? #f6e9f1 : area.pressed ? #e19dc5 : area.has-hover ? #f5d1e6 : primary ? #edafd2 : #fff7fc;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => {
+        clicked();
+    }
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            scope.focus();
+            root.clicked();
+        }
+    }
+    Text {
+        text: root.text;
+        color: root.enabled ? #351329 : #a58a9a;
+    }
+}
+
+component DoroCheck inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in-out property <bool> checked;
+    height: 24px;
+    accessible-role: checkbox;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-action-default => {
+        checked = !checked;
+    }
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " ") {
+                root.checked = !root.checked;
+                return accept;
+            }
+            reject
+        }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            scope.focus();
+            root.checked = !root.checked;
+        }
+    }
+    Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 18px;
+        height: 18px;
+        border-radius: 3px;
+        border-width: scope.has-focus ? 2px : 1px;
+        border-color: scope.has-focus ? #7b2f5b : #b75d91;
+        background: !root.enabled ? #f6e9f1 : root.checked ? #b54e83 : #fff7fc;
+        if root.checked: Text {
+            text: "✓";
+            color: white;
+            font-weight: 700;
+        }
+    }
+    Text {
+        x: 26px;
+        width: parent.width - 26px;
+        vertical-alignment: center;
+        text: root.text;
+        color: root.enabled ? #351329 : #a58a9a;
+    }
+}
+
+export component Overrides inherits Window {
+    in property <[string]> devices;
+    in-out property <int> current-device: -1;
+    in property <bool> native-available;
+    in property <bool> option-enabled;
+    in-out property <bool> option-checked;
+    in property <string> option-text: "Disable selected option";
+    in property <string> status: "Choose Refresh to inspect devices.";
+    in property <string> evidence;
+    in property <bool> evidence-visible;
+    in property <bool> apply-enabled;
+    callback open-native();
+    callback refresh();
+    callback apply();
+    callback restore();
+    callback device-selected();
+
+    title: "Mouse and Touchpad";
+    preferred-width: 440px;
+    preferred-height: 450px;
+    min-width: 360px;
+    default-font-size: 13px;
+
+    Rectangle {
+        background: @linear-gradient(145deg, #fff9fd 0%, #fbeaf5 44%, #fff5fc 47%, #f8d9ed 76%, #fff5fb 100%);
+    }
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        alignment: start;
+
+        DoroButton {
+            text: "Open Mouse and Touchpad settings…";
+            enabled: native-available;
+            clicked => {
+                open-native();
+            }
+        }
+
+        Text {
+            text: "Per-device overrides";
+            color: #351329;
+            font-weight: 600;
+        }
+
+        ComboBox {
+            model: devices;
+            current-index <=> current-device;
+            accessible-label: "Input device";
+            selected => {
+                device-selected();
+            }
+        }
+
+        DoroCheck {
+            text: option-text;
+            enabled: option-enabled;
+            checked <=> option-checked;
+        }
+
+        Rectangle {
+            border-radius: 6px;
+            border-width: 1px;
+            border-color: #d9acc7;
+            background: #fff7fc;
+            VerticalLayout {
+                padding: 8px;
+                spacing: 6px;
+                Text {
+                    text: status;
+                    color: #351329;
+                    wrap: word-wrap;
+                    accessible-label: status;
+                }
+                if evidence-visible: Text {
+                    text: evidence;
+                    color: #795369;
+                    wrap: word-wrap;
+                    accessible-label: "Read-only input capability evidence";
+                    accessible-description: evidence;
+                }
+            }
+        }
+
+        DoroButton {
+            text: "Refresh devices";
+            clicked => {
+                refresh();
+            }
+        }
+
+        DoroButton {
+            text: "Save and apply";
+            enabled: apply-enabled;
+            primary: true;
+            clicked => {
+                apply();
+            }
+        }
+
+        DoroButton {
+            text: "Stop managing and restore";
+            clicked => {
+                restore();
+            }
+        }
+    }
+}

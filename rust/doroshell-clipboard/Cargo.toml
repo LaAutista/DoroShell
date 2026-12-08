@@ -1,0 +1,24 @@
+[package]
+name = "doroshell-clipboard"
+description = "DoroClipboard: session-only clipboard history"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[dependencies]
+# ~: the winit hooks are an unstable Slint feature tied to this minor release.
+slint = { version = "~1.19", features = ["unstable-winit-030", "image-default-formats"] }
+x11rb = { version = "0.13", features = ["xfixes"] }
+gio = "0.22"
+serde_json = "1"
+base64 = "0.23"
+image = { version = "0.25", default-features = false, features = ["png", "bmp"] }
+libc = "0.2"
+
+[build-dependencies]
+slint-build = "~1.19"
+
+[lib]
+# No documentation examples; saves starting rustdoc on every test run.
+doctest = false

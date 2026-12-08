@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+//! Single package inventory for an Arch-based LXQt/X11 + Xfwm4 install.
+//! Rust is checked by asking cargo, not here: a rustup install is not a pacman package.
+//! shortcut: copied from the C++ list with openbox swapped for xfwm4;
+//! trim the Qt build packages as components leave C++.
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Group {
+    Build,
+    Desktop,
+    WindowManager,
+    Archive,
+    Network,
+}
+use Group::*;
+
+pub const ALL: &[(&str, Group)] = &[
+    ("base-devel", Build),
+    ("git", Build),
+    ("cmake", Build),
+    ("ninja", Build),
+    ("pkgconf", Build),
+    ("qt6-tools", Build),
+    ("qt6-base", Desktop),
+    ("qt6-svg", Desktop),
+    ("qt6-multimedia", Desktop),
+    ("qt6-multimedia-ffmpeg", Desktop),
+    ("liblxqt", Desktop),
+    ("libqtxdg", Desktop),
+    ("kwindowsystem", Desktop),
+    ("layer-shell-qt", Desktop),
+    ("libdbusmenu-lxqt", Desktop),
+    ("solid", Desktop),
+    ("libsysstat", Desktop),
+    ("libstatgrab", Desktop),
+    ("libxdamage", Desktop),
+    ("libxkbcommon-x11", Desktop),
+    ("libpulse", Desktop),
+    ("alsa-lib", Desktop),
+    ("lm_sensors", Desktop),
+    ("libxtst", Desktop),
+    ("libxi", Desktop),
+    ("libxcursor", Desktop),
+    ("libxcb", Desktop),
+    ("xcb-util-keysyms", Desktop),
+    ("libxss", Desktop),
+    ("expat", Desktop),
+    ("zlib", Desktop),
+    ("jansson", Desktop),
+    ("lxqt-qtplugin", Desktop),
+    ("lxqt-panel", Desktop),
+    ("lxqt-session", Desktop),
+    ("lxqt-globalkeys", Desktop),
+    ("lxqt-config", Desktop),
+    ("lxqt-menu-data", Desktop),
+    ("lxqt-policykit", Desktop),
+    ("xorg-xprop", Desktop),
+    ("xorg-xrandr", Desktop),
+    ("xf86-input-libinput", Desktop),
+    ("pcmanfm-qt", Desktop),
+    ("libfm-qt", Desktop),
+    ("breeze-cursors", Desktop),
+    ("breeze-icons", Desktop),
+    ("xdg-user-dirs", Desktop),
+    ("xfwm4", WindowManager),
+    ("xfconf", WindowManager), // xfconf-query: how setup turns the compositor off
+    ("dolphin", Archive),
+    ("ark", Archive),
+    ("networkmanager", Network),
+    ("libnm", Network),
+    ("libnma", Network),
+    ("gtk3", Network),
+    ("nm-connection-editor", Network),
+    ("network-manager-applet", Network),
+    ("dnsmasq", Network),
+    ("nftables", Network),
+];

@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Start preferences: folder links, system links and the portrait, with a built-in
+// folder/picture chooser and a crop page.
+import { Button, CheckBox, LineEdit, ListView, Slider } from "std-widgets.slint";
+
+export struct LinkRow { label: string, path: string, visible: bool, separator: bool }
+export struct FileRow { name: string, directory: bool }
+
+export component Preferences inherits Window {
+    // 0 folder links, 1 chooser, 2 portrait crop, 3 message only.
+    in property <int> page;
+    in property <[LinkRow]> rows;
+    in-out property <int> selected: -1;
+    in-out property <[bool]> system;    // Games, Computer, Control Panel, Network connections, Printers, Default programs
+    in property <string> message;
+    // Chooser.
+    in property <bool> picking-folder;
+    in-out property <string> folder;
+    in property <[FileRow]> files;
+    in-out property <int> file: -1;
+    // Crop: the square of the source picture that is shown, in picture pixels.
+    in property <image> picture;
+    in property <int> clip-x;
+    in property <int> clip-y;
+    in property <int> clip-side;
+    in-out property <float> zoom: 100;
+
+    callback label-edited(index: int, text: string);
+    callback visible-toggled(index: int, on: bool);
+    callback add-folder();
+    callback change-folder();
+    callback add-separator();
+    callback move(step: int);
+    callback remove();
+    callback choose-portrait();
+    callback default-portrait();
+    callback save();
+    callback cancel();
+    callback go(path: string);          // show this folder in the chooser
+    callback open(name: string);        // enter a folder or pick a picture
+    callback up();
+    callback choose();                  // accept the shown folder
+    callback crop-shift(dx: float, dy: float);
+    callback crop-zoom(percent: float);
+    callback crop-done();
+
+    title: page == 2 ? "Frame Start portrait" : page == 1 ? (picking-folder ? "Choose folder" : "Choose Start portrait") : "Start menu folder links";
+    icon: @image-url("../../../assets/doro/start.png");
+    preferred-width: 660px;
+    preferred-height: 460px;
+    background: #fff2f9;
+    default-font-size: 13px;
+    property <[string]> system-labels: ["Games", "Computer", "Control Panel", "Network connections", "Printers", "Default programs"];
+
+    if page == 0: VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 6px;
+            Text { text: "Name"; width: 190px; font-weight: 700; color: #351329; }
+            Text { text: "Folder"; font-weight: 700; color: #351329; }
+            Text { text: "Show"; width: 60px; font-weight: 700; color: #351329; }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            border-width: 1px;
+            border-color: #b75d91;
+            background: #fff9fd;
+            ListView {
+                for item[index] in rows: Rectangle {
+                    height: 34px;
+                    background: index == selected ? #edafd2 : transparent;
+                    accessible-role: list-item;
+                    accessible-label: item.separator ? "Separator" : item.label;
+                    TouchArea {
+                        clicked => { selected = index; }
+                    }
+                    HorizontalLayout {
+                        padding: 2px;
+                        spacing: 6px;
+                        if item.separator: Text {
+                            text: "— Separator —";
+                            color: #351329;
+                            vertical-alignment: center;
+                        }
+                        if !item.separator: LineEdit {
+                            width: 190px;
+                            text: item.label;
+                            accessible-label: "Name";
+                            edited(text) => {
+                                selected = index;
+                                label-edited(index, text);
+                            }
+                        }
+                        if !item.separator: Text {
+                            text: item.path;
+                            color: #351329;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        if !item.separator: CheckBox {
+                            width: 60px;
+                            checked: item.visible;
+                            accessible-label: "Show " + item.label;
+                            toggled => { visible-toggled(index, self.checked); }
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Button { text: "Add folder…"; clicked => { add-folder(); } }
+            Button { text: "Change folder…"; clicked => { change-folder(); } }
+            Button { text: "Separator"; clicked => { add-separator(); } }
+            Button { text: "Up"; clicked => { move(-1); } }
+            Button { text: "Down"; clicked => { move(1); } }
+            Button { text: "Remove"; clicked => { remove(); } }
+        }
+        Text {
+            text: "System links";
+            font-weight: 700;
+            color: #351329;
+        }
+        for line in [0, 1]: HorizontalLayout {
+            for column in [0, 1, 2]: CheckBox {
+                width: 33%;
+                text: system-labels[line * 3 + column];
+                checked: system[line * 3 + column];
+                toggled => {
+                    system[line * 3 + column] = self.checked;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Button { text: "Choose portrait…"; clicked => { choose-portrait(); } }
+            Button { text: "Use Start icon"; clicked => { default-portrait(); } }
+            Text { text: message; color: #9c1f4a; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
+            Button { text: "Save"; primary: true; clicked => { save(); } }
+            Button { text: "Cancel"; clicked => { cancel(); } }
+        }
+    }
+
+    if page == 1: VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 6px;
+            Button { text: "Up"; clicked => { up(); } }
+            path := LineEdit {
+                text <=> folder;
+                accessible-label: "Folder";
+                accepted(text) => { go(text); }
+            }
+            Button { text: "Go"; clicked => { go(path.text); } }
+        }
+        Rectangle {
+            border-width: 1px;
+            border-color: #b75d91;
+            background: #fff9fd;
+            ListView {
+                for item[index] in files: Rectangle {
+                    height: 28px;
+                    background: index == file ? #edafd2 : area.has-hover ? #f5d1e6 : transparent;
+                    accessible-role: list-item;
+                    accessible-label: item.name;
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        text: (item.directory ? "▸ " : "   ") + item.name;
+                        color: #351329;
+                        vertical-alignment: center;
+                        horizontal-alignment: left;
+                        overflow: elide;
+                    }
+                    area := TouchArea {
+                        clicked => {
+                            file = index;
+                            if (!item.directory || !picking-folder) {
+                                open(item.name);
+                            }
+                        }
+                        double-clicked => { open(item.name); }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Text { text: message; color: #9c1f4a; vertical-alignment: center; wrap: word-wrap; horizontal-stretch: 1; }
+            if picking-folder: Button { text: "Open"; enabled: file >= 0; clicked => { open(files[file].name); } }
+            if picking-folder: Button { text: "Choose this folder"; primary: true; clicked => { choose(); } }
+            Button { text: "Cancel"; clicked => { cancel(); } }
+        }
+    }
+
+    if page == 2: VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        view := Rectangle {
+            background: #a9a9a9;
+            min-height: 200px;
+            accessible-role: image;
+            accessible-label: "Crop preview. Drag or press arrows to reposition.";
+            property <length> side: min(self.width, self.height);
+            Image {
+                x: (view.width - view.side) / 2;
+                y: (view.height - view.side) / 2;
+                width: view.side;
+                height: view.side;
+                source: picture;
+                source-clip-x: clip-x;
+                source-clip-y: clip-y;
+                source-clip-width: clip-side;
+                source-clip-height: clip-side;
+                image-fit: fill;
+            }
+            keys := FocusScope {
+                key-pressed(event) => {
+                    if (event.text == Key.LeftArrow) {
+                        crop-shift(-3 / (view.side / 1px), 0);
+                    } else if (event.text == Key.RightArrow) {
+                        crop-shift(3 / (view.side / 1px), 0);
+                    } else if (event.text == Key.UpArrow) {
+                        crop-shift(0, -3 / (view.side / 1px));
+                    } else if (event.text == Key.DownArrow) {
+                        crop-shift(0, 3 / (view.side / 1px));
+                    } else {
+                        return reject;
+                    }
+                    accept
+                }
+            }
+            TouchArea {
+                mouse-cursor: self.pressed ? grabbing : grab;
+                property <length> last-x;
+                property <length> last-y;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) {
+                        keys.focus();
+                        self.last-x = self.mouse-x;
+                        self.last-y = self.mouse-y;
+                    }
+                }
+                moved => {
+                    // Fractions of the shown square, so the handler needs no pixel sizes.
+                    crop-shift((self.mouse-x - self.last-x) / view.side, (self.mouse-y - self.last-y) / view.side);
+                    self.last-x = self.mouse-x;
+                    self.last-y = self.mouse-y;
+                }
+            }
+        }
+        Slider {
+            minimum: 100;
+            maximum: 400;
+            value <=> zoom;
+            accessible-label: "Zoom";
+            changed(value) => { crop-zoom(value); }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 6px;
+            Button { text: "OK"; primary: true; clicked => { crop-done(); } }
+            Button { text: "Cancel"; clicked => { cancel(); } }
+        }
+    }
+
+    if page == 3: VerticalLayout {
+        padding: 14px;
+        spacing: 12px;
+        Text { text: message; color: #351329; wrap: word-wrap; }
+        HorizontalLayout {
+            alignment: end;
+            Button { text: "OK"; clicked => { cancel(); } }
+        }
+    }
+}

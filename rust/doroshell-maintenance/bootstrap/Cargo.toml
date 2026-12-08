@@ -1,0 +1,15 @@
+# Standalone copy compiled by the downloaded bootstrap, before the desktop dependencies exist.
+[workspace]
+
+[package]
+name = "doroshell-maintenance-bootstrap"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+
+[[bin]]
+name = "doroshell-maintenance"
+path = "../src/main.rs"
+
+[dependencies]
+libc = "0.2"

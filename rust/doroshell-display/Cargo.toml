@@ -1,0 +1,13 @@
+[package]
+name = "doroshell-display"
+description = "Guarded refresh-rate, VSync and UI-scale changes for the Desktop Preferences dialog"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json = "1"
+regex = "1"
+sha2 = "0.10"
+libc = "0.2"
+x11rb = "0.13"

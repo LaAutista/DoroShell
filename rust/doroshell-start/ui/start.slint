@@ -1,0 +1,910 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Start menu: applications on the left, places and session controls on the right.
+// The search field keeps the keyboard focus; `zone` says which part the arrow keys drive.
+import { ListView } from "std-widgets.slint";
+export { Preferences } from "prefs.slint";
+
+export struct AppRow { id: string, name: string, icon: image }
+// kind: 0 folder link with a browse arrow, 1 separator line, 2 plain button. y: offset inside the scrolling column.
+export struct Link { label: string, kind: int, enabled: bool, y: length }
+export struct MenuRow { label: string, enabled: bool, checked: bool, submenu: bool, separator: bool }
+
+export global Look {
+    // Set by a doroshell-theme preset: a flat two-colour frame instead of the Doro gradient.
+    in property <bool> themed;
+    in property <color> theme-window;
+    in property <color> theme-selection;
+    in property <color> frame-edge: #965474;
+    in property <brush> panel: @linear-gradient(145deg, #fff9fd 0%, #fbeaf5 44%, #fff5fc 47%, #f8d9ed 76%, #fff5fb 100%);
+    in property <color> panel-edge: #d9acc7;
+    in property <brush> side: @linear-gradient(140deg, #a24877 0%, #783251 39%, #9e4672 43%, #773353 65%, #9d4772 100%);
+    in property <brush> side-hover: #642644;
+    in property <color> side-edge: #fff0f8;
+    in property <color> side-ink: #fff5fb;
+    in property <brush> power: @linear-gradient(180deg, #934369 0%, #6f294c 100%);
+    in property <color> power-edge: #dca5c5;
+    in property <color> ink: #351329;
+    in property <color> muted: #795369;
+    in property <color> selection: #edafd2;
+    in property <color> selection-edge: #ad5086;
+    in property <color> hover: #f5d1e6;
+    in property <brush> field: @linear-gradient(135deg, #fff7fc 0%, #f8d7e9 100%);
+    in property <color> field-edge: #b75d91;
+    in property <color> menu: #fff2f9;
+    in property <color> menu-edge: #aa4a7c;
+    in property <color> menu-selected: #eaa6c8;
+    in property <brush> portrait: @linear-gradient(135deg, #ffffff 0%, #ffe0f2 52%, #e7aaca 100%);
+    in property <color> portrait-edge: #883c69;
+}
+
+// Button of the dark right-hand column.
+component SideButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> current;
+    in property <bool> boxed;
+    in property <image> icon;
+    in property <TextHorizontalAlignment> align: left;
+    callback clicked();
+    out property <bool> has-hover: area.has-hover;
+    height: 30px;
+    border-radius: 5px;
+    border-width: 1px;
+    border-color: current || (area.has-hover && enabled) ? Look.side-edge : boxed ? Look.power-edge : transparent;
+    background: current || (area.has-hover && enabled) ? Look.side-hover : boxed ? Look.power : transparent;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => { self.clicked(); }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 6px;
+        if icon.width > 0: Image {
+            width: 16px;
+            source: icon;
+            colorize: Look.side-ink;
+        }
+        Text {
+            text: root.text;
+            color: root.enabled ? Look.side-ink : #c8bdc4;
+            vertical-alignment: center;
+            horizontal-alignment: root.align;
+            overflow: elide;
+        }
+    }
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Button of the light application panel.
+component PanelButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> current;
+    in property <image> icon;
+    in property <bool> strong;
+    callback clicked();
+    height: 34px;
+    border-radius: strong ? 0px : 5px;
+    border-width: current || area.has-hover ? 1px : 0px;
+    border-color: #914069;
+    background: current || area.has-hover ? #f3c6e0 : transparent;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { self.clicked(); }
+    if strong: Rectangle {
+        y: 0;
+        height: 1px;
+        background: #c48caa;
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        if icon.width > 0: Image {
+            width: 16px;
+            source: icon;
+            colorize: Look.ink;
+        }
+        Text {
+            text: root.text;
+            color: Look.ink;
+            font-weight: strong ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    area := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Start inherits Window {
+    // Left column.
+    in property <[AppRow]> apps;
+    in property <bool> pinned;          // home view: the pin list
+    in property <bool> browsing;        // All Programs / a category / Recent
+    in property <string> category: "All applications";
+    in property <string> notice;
+    in property <bool> show-recent;
+    in property <bool> can-reorder;
+    in property <image> find-icon;
+    in property <image> forward-icon;
+    in property <image> back-icon;
+    in-out property <string> query <=> input.text;
+    in-out property <int> current: 0;
+    // 0 search field, 1 application list, 2 right column, 3 buttons under the list.
+    in-out property <int> zone: 0;
+    in-out property <int> lcurrent: 2;
+    // Right column: scrolling links, fixed controls under them, then the session button and its arrow.
+    in property <[Link]> links;
+    in property <[Link]> tail;
+    in property <string> power-text;
+    in property <image> power-icon;
+    in property <bool> power-enabled;
+    in-out property <int> rcurrent: 0;
+    // Portrait.
+    in property <image> portrait;
+    out property <image> default-portrait: @image-url("../../../assets/doro/portrait.png");
+    in property <bool> portrait-framed;
+    in property <int> clip-x;
+    in property <int> clip-y;
+    in property <int> clip-side;        // 0: show the whole picture
+    // Experimental wallpaper glass behind the frame.
+    in property <image> glass;
+    in property <bool> glass-on;
+    in property <color> glass-panel;
+    in property <color> glass-side;
+    // In-window menu: context menu, options, session, categories, folder contents.
+    in property <bool> menu-open;
+    in property <string> menu-title;
+    in property <[MenuRow]> menu-rows;
+    in property <length> menu-x;
+    in property <length> menu-y;
+    in-out property <int> menu-current: 0;
+    // Message box.
+    in property <bool> dialog-open;
+    in property <string> dialog-title;
+    in property <string> dialog-text;
+    in property <[string]> dialog-buttons;
+    in-out property <int> dialog-current: 0;
+    // Drag of an application row: reorder inside the list, or drop its desktop file outside.
+    in-out property <bool> dragging;
+    property <bool> suppress-click;
+    property <int> drop-target: -1;
+    property <bool> drop-after;
+
+    callback search(text: string);
+    callback launch(id: string);
+    callback dismiss();
+    callback escape();             // clear the search, else leave All Programs, else close
+    callback programs();                // All Programs, or Back
+    callback recent();
+    callback pick-category(x: length, y: length);
+    callback context(id: string, x: length, y: length);
+    callback control(index: int, browse: bool, x: length, y: length);
+    callback edit-portrait();
+    callback menu-activated(index: int);
+    callback menu-back();
+    callback menu-close();
+    callback dialog-done(index: int);
+    callback drag-started(id: string);
+    callback reorder(source: string, target: string, after: bool);
+    callback screenshot();
+    public function focus-search() {
+        input.focus();
+    }
+
+    title: "DoroShell Start";
+    icon: @image-url("../../../assets/doro/start.png");
+    no-frame: true;
+    always-on-top: true;
+    background: transparent;
+    preferred-width: 508px;
+    preferred-height: 634px;
+    default-font-size: 13px;
+    forward-focus: input;
+
+    property <length> row-height: 40px;
+    property <length> menu-row: 26px;
+    property <int> controls: links.length + tail.length + 2;
+
+    function move(to: int) {
+        current = max(0, min(apps.length - 1, to));
+        // Keep the selected row inside the visible part of the list.
+        if (current * row-height < -list.content-y) {
+            list.content-y = -current * row-height;
+        } else if ((current + 1) * row-height > list.visible-height - list.content-y) {
+            list.content-y = list.visible-height - (current + 1) * row-height;
+        }
+    }
+    pure function usable(i: int) -> bool {
+        i < 0 || i >= controls ? false
+            : i < links.length ? links[i].kind != 1 && links[i].enabled
+            : i < links.length + tail.length ? tail[i - links.length].enabled
+            : i == controls - 2 ? power-enabled : true
+    }
+    function rmove(step: int) {
+        // Unrolled search: Slint has no loops. Skips up to three separators or disabled controls.
+        if (usable(rcurrent + step)) {
+            rcurrent += step;
+        } else if (usable(rcurrent + 2 * step)) {
+            rcurrent += 2 * step;
+        } else if (usable(rcurrent + 3 * step)) {
+            rcurrent += 3 * step;
+        } else if (usable(rcurrent + 4 * step)) {
+            rcurrent += 4 * step;
+        }
+        if (rcurrent < links.length) {
+            if (links[rcurrent].y < -places.content-y) {
+                places.content-y = -links[rcurrent].y;
+            } else if (links[rcurrent].y + 26px > places.height - places.content-y) {
+                places.content-y = places.height - links[rcurrent].y - 26px;
+            }
+        }
+    }
+    function to-right() {
+        if (!usable(rcurrent)) {
+            rcurrent = -1;
+            rmove(1);
+        }
+        if (usable(rcurrent)) {
+            zone = 2;
+        }
+    }
+    pure function lusable(i: int) -> bool {
+        i == 0 ? browsing : i == 1 ? show-recent : i == 2
+    }
+    function lmove(step: int) {
+        if (lusable(lcurrent + step)) {
+            lcurrent += step;
+        } else if (lusable(lcurrent + 2 * step)) {
+            lcurrent += 2 * step;
+        }
+    }
+    function lactivate() {
+        if (lcurrent == 0) {
+            pick-category(app-panel.x + 8px, app-panel.y + 40px);
+        } else if (lcurrent == 1) {
+            recent();
+        } else {
+            programs();
+        }
+    }
+    function ractivate(browse: bool) {
+        control(rcurrent, browse, side-panel.x - 120px, rcurrent < links.length ? side-panel.y + 38px + links[rcurrent].y + places.content-y : side-panel.y + side-panel.height - 150px);
+    }
+    function menu-move(step: int) {
+        if (menu-ok(menu-current + step)) {
+            menu-current += step;
+        } else if (menu-ok(menu-current + 2 * step)) {
+            menu-current += 2 * step;
+        } else if (menu-ok(menu-current + 3 * step)) {
+            menu-current += 3 * step;
+        }
+        if (menu-current * menu-row < -menu-list.content-y) {
+            menu-list.content-y = -menu-current * menu-row;
+        } else if ((menu-current + 1) * menu-row > menu-list.visible-height - menu-list.content-y) {
+            menu-list.content-y = menu-list.visible-height - (menu-current + 1) * menu-row;
+        }
+    }
+    pure function menu-ok(i: int) -> bool {
+        i >= 0 && i < menu-rows.length && !menu-rows[i].separator && menu-rows[i].enabled
+    }
+    function keys(event: KeyEvent) -> EventResult {
+        if (dialog-open) {
+            if (event.text == Key.Escape) {
+                dialog-done(dialog-buttons.length - 1);
+            } else if (event.text == Key.Return || event.text == Key.Space) {
+                dialog-done(dialog-current);
+            } else if (event.text == Key.LeftArrow || event.text == Key.Backtab) {
+                dialog-current = max(0, dialog-current - 1);
+            } else if (event.text == Key.RightArrow || event.text == Key.Tab) {
+                dialog-current = min(dialog-buttons.length - 1, dialog-current + 1);
+            }
+            return accept;
+        }
+        if (menu-open) {
+            if (event.text == Key.Escape || event.text == Key.LeftArrow || event.text == Key.Backspace) {
+                menu-back();
+            } else if (event.text == Key.DownArrow) {
+                menu-move(1);
+            } else if (event.text == Key.UpArrow) {
+                menu-move(-1);
+            } else if (event.text == Key.Return || event.text == Key.Space || (event.text == Key.RightArrow && menu-rows[menu-current].submenu)) {
+                if (menu-ok(menu-current)) {
+                    menu-activated(menu-current);
+                }
+            }
+            return accept;
+        }
+        if (dragging) {
+            return accept;
+        }
+        if (event.text == Key.Escape) {
+            escape();
+            return accept;
+        }
+        if (event.text == Key.SysReq) {
+            screenshot();
+            return accept;
+        }
+        if (event.modifiers.alt && event.text == Key.F1) {
+            dismiss();
+            return accept;
+        }
+        if (event.modifiers.control && event.text == "f") {
+            zone = 0;
+            return accept;
+        }
+        if (event.modifiers.control || event.modifiers.alt || event.modifiers.meta) {
+            return reject;
+        }
+        if (event.text == Key.Return) {
+            if (zone == 2) {
+                ractivate(false);
+            } else if (zone == 3) {
+                lactivate();
+            } else if (current < apps.length) {
+                launch(apps[current].id);
+            }
+            return accept;
+        }
+        if (event.text == Key.Tab || event.text == Key.Backtab) {
+            // Search, results, the buttons under them, then the right column.
+            if (event.text == Key.Tab) {
+                zone = zone == 0 ? (apps.length > 0 ? 1 : 3) : zone == 1 ? 3 : zone == 3 ? 2 : 0;
+            } else {
+                zone = zone == 0 ? 2 : zone == 2 ? 3 : zone == 3 ? (apps.length > 0 ? 1 : 0) : 0;
+            }
+            if (zone == 2) {
+                to-right();
+            }
+            return accept;
+        }
+        if (zone == 0 && apps.length > 0 && (event.text == Key.DownArrow || event.text == Key.UpArrow)) {
+            zone = 1;
+            move(event.text == Key.DownArrow ? 0 : apps.length - 1);
+            return accept;
+        }
+        if (zone == 1) {
+            if (event.text == Key.UpArrow) {
+                if (current == 0) {
+                    zone = 0;
+                } else {
+                    move(current - 1);
+                }
+            } else if (event.text == Key.DownArrow) {
+                if (current >= apps.length - 1) {
+                    zone = 0;
+                } else {
+                    move(current + 1);
+                }
+            } else if (event.text == Key.Home) {
+                move(0);
+            } else if (event.text == Key.End) {
+                move(apps.length - 1);
+            } else if (event.text == Key.PageUp) {
+                move(current - 10);
+            } else if (event.text == Key.PageDown) {
+                move(current + 10);
+            } else if (event.text == Key.RightArrow) {
+                to-right();
+            } else if (event.text == Key.Menu && current < apps.length) {
+                context(apps[current].id, app-panel.x + 60px, list.absolute-position.y + current * row-height + list.content-y + 20px);
+            } else if (event.text == Key.LeftArrow) {
+                return accept;
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+        if (zone == 2) {
+            if (event.text == Key.UpArrow) {
+                rmove(-1);
+            } else if (event.text == Key.DownArrow) {
+                rmove(1);
+            } else if (event.text == Key.LeftArrow) {
+                // Back to the results without activating anything.
+                zone = apps.length > 0 ? 1 : 0;
+            } else if (event.text == Key.RightArrow) {
+                if (rcurrent < links.length && links[rcurrent].kind == 0) {
+                    ractivate(true);
+                } else if (rcurrent == controls - 2) {
+                    rcurrent = controls - 1;
+                }
+            } else if (event.text == Key.Space) {
+                ractivate(false);
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+        if (zone == 3) {
+            if (event.text == Key.UpArrow || event.text == Key.LeftArrow) {
+                lmove(-1);
+            } else if (event.text == Key.DownArrow) {
+                lmove(1);
+            } else if (event.text == Key.RightArrow) {
+                to-right();
+            } else if (event.text == Key.Space) {
+                lactivate();
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+        reject
+    }
+
+    // Frame; the 58px above it are cut away by the window shape, only the portrait stands there.
+    Rectangle {
+        x: 2px;
+        y: 58px;
+        width: root.width - 4px;
+        height: root.height - 60px;
+        border-radius: 15px;
+        border-width: 1px;
+        border-color: Look.frame-edge;
+        background: Look.themed ? @linear-gradient(135deg, Look.theme-window 0%, Look.theme-selection 48%, Look.theme-window 100%) : @linear-gradient(140deg, #f8b9df 0%, #993d71 12%, #e19dc5 28%, #86345e 46%, #b54e83 49%, #713452 68%, #b85187 86%, #f6b2d5 100%);
+        clip: true;
+        if glass-on: Image {
+            width: parent.width;
+            height: parent.height;
+            source: glass;
+            image-fit: fill;
+        }
+    }
+
+    FocusScope {
+        capture-key-pressed(event) => {
+            return keys(event);
+        }
+
+        app-panel := Rectangle {
+            x: 12px;
+            y: 72px;
+            width: (root.width - 30px) * 0.6;
+            height: root.height - 86px;
+            border-radius: 9px;
+            border-width: 1px;
+            border-color: Look.panel-edge;
+            background: glass-on ? glass-panel : Look.panel;
+            accessible-role: groupbox;
+            accessible-label: pinned ? "Pinned applications" : "Applications";
+            VerticalLayout {
+                padding: 8px;
+                spacing: 4px;
+                if pinned: Text {
+                    text: "Pinned";
+                    font-weight: 700;
+                    color: Look.ink;
+                    height: 26px;
+                                        vertical-alignment: center;
+                }
+                if browsing: Rectangle {
+                    height: 34px;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: zone == 3 && lcurrent == 0 ? Look.selection-edge : Look.field-edge;
+                    background: category-area.has-hover || (zone == 3 && lcurrent == 0) ? Look.hover : Look.field;
+                    accessible-role: combobox;
+                    accessible-label: "Category";
+                    accessible-value: category;
+                    Text {
+                        x: 10px;
+                        width: parent.width - 34px;
+                        text: category;
+                        color: Look.ink;
+                        vertical-alignment: center;
+                        horizontal-alignment: left;
+                    }
+                    Text {
+                        x: parent.width - 22px;
+                        text: "▾";
+                        color: Look.ink;
+                        vertical-alignment: center;
+                    }
+                    category-area := TouchArea {
+                        clicked => { pick-category(app-panel.x + 8px, app-panel.y + 40px); }
+                    }
+                }
+                Rectangle {
+                    clip: true;
+                    list := ListView {
+                        for app[index] in apps: Rectangle {
+                            height: row-height;
+                            accessible-role: list-item;
+                            accessible-label: app.name;
+                            accessible-item-selected: index == current;
+                            Rectangle {
+                                x: 2px;
+                                y: 2px;
+                                width: parent.width - 4px;
+                                height: parent.height - 4px;
+                                border-radius: 4px;
+                                border-width: index == current ? 1px : 0px;
+                                border-color: Look.selection-edge;
+                                background: index == current ? Look.selection : area.has-hover && !dragging ? Look.hover : transparent;
+                            }
+                            Image {
+                                x: 8px;
+                                width: 32px;
+                                height: 32px;
+                                source: app.icon;
+                            }
+                            Text {
+                                x: 48px;
+                                width: parent.width - 56px;
+                                vertical-alignment: center;
+                                horizontal-alignment: left;
+                                text: app.name;
+                                color: Look.ink;
+                                overflow: elide;
+                            }
+                            if dragging && drop-target == index: Rectangle {
+                                y: drop-after ? parent.height - 2px : 0;
+                                height: 2px;
+                                background: Look.selection-edge;
+                            }
+                            area := TouchArea {
+                                property <int> over: Math.floor((index * row-height + self.mouse-y) / row-height);
+                                pointer-event(event) => {
+                                    if (event.kind == PointerEventKind.down) {
+                                        suppress-click = false;
+                                        drop-target = -1;
+                                        if (event.button == PointerEventButton.right) {
+                                            current = index;
+                                            context(app.id, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                        }
+                                    } else if (event.kind == PointerEventKind.up && drop-target >= 0) {
+                                        reorder(app.id, apps[drop-target].id, drop-after);
+                                        drop-target = -1;
+                                    }
+                                }
+                                moved => {
+                                    if (!dragging && self.pressed && (abs((self.mouse-x - self.pressed-x) / 1px) > 8 || abs((self.mouse-y - self.pressed-y) / 1px) > 8)) {
+                                        suppress-click = true;
+                                        current = index;
+                                        drag-started(app.id);
+                                    }
+                                    if (dragging) {
+                                        // A drop inside the pin list reorders; anywhere else it is left to the X11 drop.
+                                        drop-target = can-reorder && self.mouse-x > 0 && self.mouse-x < self.width && over >= 0 && over < apps.length && over != index ? over : -1;
+                                        drop-after = Math.mod((index * row-height + self.mouse-y) / 1px, row-height / 1px) > row-height / 2px;
+                                    }
+                                }
+                                clicked => {
+                                    if (!suppress-click) {
+                                        current = index;
+                                        launch(app.id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if notice != "": Text {
+                    text: notice;
+                    color: Look.ink;
+                    wrap: word-wrap;
+                    horizontal-alignment: left;
+                    accessible-role: text;
+                }
+                if show-recent: PanelButton {
+                    text: "Recent programs";
+                    current: zone == 3 && lcurrent == 1;
+                    clicked => { recent(); }
+                }
+                PanelButton {
+                    text: pinned ? "All Programs" : "Back";
+                    icon: pinned ? forward-icon : back-icon;
+                    strong: true;
+                    current: zone == 3 && lcurrent == 2;
+                    clicked => { programs(); }
+                }
+                Rectangle {
+                    height: 32px;
+                    border-radius: 6px;
+                    border-width: 1px;
+                    border-color: zone == 0 ? Look.selection-edge : Look.field-edge;
+                    background: Look.field;
+                    Image {
+                        x: 8px;
+                        width: 16px;
+                        height: 16px;
+                        source: find-icon;
+                        colorize: Look.ink;
+                    }
+                    input := TextInput {
+                        x: 30px;
+                        width: parent.width - 38px;
+                        vertical-alignment: center;
+                        color: Look.ink;
+                        single-line: true;
+                        accessible-label: "Search applications";
+                        edited => {
+                            zone = 0;
+                            current = 0;
+                            list.content-y = 0;
+                            search(self.text);
+                        }
+                    }
+                    if input.text == "": Text {
+                        x: 30px;
+                        vertical-alignment: center;
+                        text: "Search programs…";
+                        color: Look.muted;
+                    }
+                }
+            }
+        }
+
+        side-panel := Rectangle {
+            x: app-panel.x + app-panel.width + 6px;
+            y: 72px;
+            width: root.width - self.x - 12px;
+            height: root.height - 86px;
+            border-radius: 7px;
+            background: glass-on ? glass-side : Look.side;
+            VerticalLayout {
+                padding-left: 4px;
+                padding-top: 38px;
+                padding-right: 3px;
+                padding-bottom: 2px;
+                spacing: 2px;
+                places := Flickable {
+                    content-height: links.length > 0 ? links[links.length - 1].y + 26px : 0px;
+                    for link[index] in links: Rectangle {
+                        y: link.y;
+                        height: link.kind == 1 ? 1px : 26px;
+                        if link.kind == 1: Rectangle {
+                            background: #ffe1f450;
+                        }
+                        if link.kind != 1: HorizontalLayout {
+                            SideButton {
+                                height: 26px;
+                                text: link.label;
+                                enabled: link.enabled;
+                                current: zone == 2 && rcurrent == index;
+                                clicked => {
+                                    rcurrent = index;
+                                    ractivate(false);
+                                }
+                            }
+                            if link.kind == 0: SideButton {
+                                width: 22px;
+                                height: 26px;
+                                text: "›";
+                                align: center;
+                                accessible-label: "Browse " + link.label;
+                                clicked => {
+                                    rcurrent = index;
+                                    ractivate(true);
+                                }
+                            }
+                        }
+                    }
+                }
+                for item[index] in tail: SideButton {
+                    text: item.label;
+                    enabled: item.enabled;
+                    current: zone == 2 && rcurrent == links.length + index;
+                    clicked => {
+                        rcurrent = links.length + index;
+                        ractivate(false);
+                    }
+                }
+                HorizontalLayout {
+                    SideButton {
+                        height: 34px;
+                        boxed: true;
+                        text: power-text;
+                        icon: power-icon;
+                        enabled: power-enabled;
+                        current: zone == 2 && rcurrent == controls - 2;
+                        clicked => {
+                            rcurrent = controls - 2;
+                            ractivate(false);
+                        }
+                    }
+                    SideButton {
+                        width: 34px;
+                        height: 34px;
+                        boxed: true;
+                        text: "▾";
+                        align: center;
+                        accessible-label: "Session options";
+                        current: zone == 2 && rcurrent == controls - 1;
+                        clicked => {
+                            rcurrent = controls - 1;
+                            ractivate(false);
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            x: root.width * 0.8 - 44px;
+            y: 2px;
+            width: 88px;
+            height: 88px;
+            border-radius: 11px;
+            border-width: portrait-framed ? 0px : 1px;
+            border-color: Look.portrait-edge;
+            background: portrait-framed ? transparent : Look.portrait;
+            accessible-role: button;
+            accessible-label: "Choose Start portrait";
+            accessible-action-default => { edit-portrait(); }
+            if clip-side == 0: Image {
+                width: portrait-framed ? 88px : 76px;
+                height: self.width;
+                source: portrait;
+                image-fit: contain;
+            }
+            if clip-side > 0: Image {
+                width: 76px;
+                height: 76px;
+                source: portrait;
+                source-clip-x: clip-x;
+                source-clip-y: clip-y;
+                source-clip-width: clip-side;
+                source-clip-height: clip-side;
+                image-fit: fill;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { edit-portrait(); }
+            }
+        }
+
+        if menu-open || dialog-open: TouchArea {
+            clicked => {
+                if (!dialog-open) {
+                    menu-close();
+                }
+            }
+        }
+        Rectangle {
+            visible: menu-open;
+            property <length> wanted: (menu-title == "" ? 0px : menu-row) + menu-rows.length * menu-row + 6px;
+            width: 330px;
+            height: min(wanted, root.height - 70px);
+            x: max(6px, min(menu-x, root.width - self.width - 6px));
+            y: max(62px, min(menu-y, root.height - self.height - 6px));
+            border-width: 1px;
+            border-color: Look.menu-edge;
+            background: Look.menu;
+            accessible-role: groupbox;
+            accessible-label: "Menu";
+            // Swallow clicks between rows so they do not close the menu.
+            TouchArea { }
+            VerticalLayout {
+                padding: 3px;
+                if menu-title != "": Rectangle {
+                    height: menu-row;
+                    background: back-area.has-hover ? Look.menu-selected : transparent;
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        text: "‹  " + menu-title;
+                        font-weight: 600;
+                        color: Look.ink;
+                        vertical-alignment: center;
+                        horizontal-alignment: left;
+                        overflow: elide;
+                    }
+                    back-area := TouchArea {
+                        clicked => { menu-back(); }
+                    }
+                }
+                menu-list := ListView {
+                    for item[index] in menu-rows: Rectangle {
+                        height: menu-row;
+                        background: index == menu-current && !item.separator && item.enabled ? Look.menu-selected : transparent;
+                        accessible-role: list-item;
+                        accessible-label: item.label;
+                        accessible-enabled: item.enabled;
+                        if item.separator: Rectangle {
+                            x: 6px;
+                            y: parent.height / 2;
+                            width: parent.width - 12px;
+                            height: 1px;
+                            background: Look.menu-edge;
+                        }
+                        if !item.separator: Text {
+                            x: 8px;
+                            text: item.checked ? "✓" : "";
+                            color: Look.ink;
+                            vertical-alignment: center;
+                        }
+                        if !item.separator: Text {
+                            x: 26px;
+                            width: parent.width - 48px;
+                            text: item.label;
+                            color: item.enabled ? Look.ink : #684b5c;
+                            vertical-alignment: center;
+                            horizontal-alignment: left;
+                            overflow: elide;
+                        }
+                        if item.submenu: Text {
+                            x: parent.width - 18px;
+                            text: "›";
+                            color: Look.ink;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            enabled: !item.separator && item.enabled;
+                            moved => { menu-current = index; }
+                            pointer-event(event) => {
+                                if (event.kind == PointerEventKind.move) {
+                                    menu-current = index;
+                                }
+                            }
+                            clicked => {
+                                menu-current = index;
+                                menu-activated(index);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if dialog-open: Rectangle {
+            width: min(380px, root.width - 40px);
+            x: (root.width - self.width) / 2;
+            y: 58px + (root.height - 58px - self.height) / 2;
+            height: box.preferred-height;
+            border-width: 1px;
+            border-color: Look.menu-edge;
+            border-radius: 6px;
+            background: Look.menu;
+            accessible-role: groupbox;
+            accessible-label: dialog-title;
+            TouchArea { }
+            box := VerticalLayout {
+                padding: 14px;
+                spacing: 12px;
+                Text {
+                    text: dialog-title;
+                    font-weight: 700;
+                    color: Look.ink;
+                    horizontal-alignment: left;
+                }
+                Text {
+                    text: dialog-text;
+                    color: Look.ink;
+                    wrap: word-wrap;
+                    horizontal-alignment: left;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    for label[index] in dialog-buttons: Rectangle {
+                        width: 84px;
+                        height: 30px;
+                        border-radius: 5px;
+                        border-width: index == dialog-current ? 2px : 1px;
+                        border-color: #914069;
+                        background: button-area.has-hover ? Look.hover : #fff7fc;
+                        accessible-role: button;
+                        accessible-label: label;
+                        Text {
+                            text: label;
+                            color: Look.ink;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                        button-area := TouchArea {
+                            clicked => { dialog-done(index); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

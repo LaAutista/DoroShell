@@ -1,0 +1,19 @@
+[package]
+name = "doroshell-network"
+description = "DoroShell Wi-Fi & Network chooser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[dependencies]
+# ~: the winit hooks are an unstable Slint feature tied to this minor release.
+slint = { version = "~1.19", features = ["unstable-winit-030", "image-default-formats"] }
+gio = "0.22"
+freedesktop-icons = "0.4"
+
+[build-dependencies]
+slint-build = "~1.19"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

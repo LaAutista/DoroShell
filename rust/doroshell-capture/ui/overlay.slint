@@ -1,0 +1,461 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import { Button, CheckBox, ComboBox, LineEdit, SpinBox } from "std-widgets.slint";
+
+component Swatches inherits HorizontalLayout {
+    in property <color> current;
+    callback picked(color);
+    callback typed(string);
+    spacing: 3px;
+    Rectangle {
+        width: 30px;
+        background: root.current;
+        border-width: 1px;
+        border-color: #b75d91;
+    }
+    for shade in [#e83759, #f8b9df, #993d71, #ff8a00, #ffda00, #23a047, #1d6fd6, #10206a, #7a3fc0, #000000, #808080, #ffffff]: Rectangle {
+        width: 22px;
+        height: 22px;
+        background: shade;
+        border-width: 1px;
+        border-color: #d9acc7;
+        TouchArea {
+            clicked => {
+                root.picked(shade);
+            }
+        }
+    }
+    LineEdit {
+        width: 96px;
+        placeholder-text: "#rrggbb";
+        accepted(text) => {
+            root.typed(text);
+        }
+    }
+}
+
+// Countdown before a delayed capture, and the warning when a capture fails.
+export component Notice inherits Window {
+    in property <string> message;
+    in property <string> button;
+    callback pressed();
+    title: "New capture";
+    background: #fff9fd;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+        Text {
+            text: root.message;
+            color: #351329;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            Button {
+                text: root.button;
+                clicked => {
+                    root.pressed();
+                }
+            }
+        }
+    }
+}
+
+export component Overlay inherits Window {
+    // The frozen image with every mark painted in.
+    in property <image> frame;
+    // Undimmed region: the crop, or the window under the pointer.
+    in property <bool> box-visible;
+    in property <length> box-x;
+    in property <length> box-y;
+    in property <length> box-w;
+    in property <length> box-h;
+    in property <bool> lens-visible;
+    in property <length> lens-x;
+    in property <length> lens-y;
+    in property <image> lens;
+    // Monitor that carries the toolbar, in overlay coordinates.
+    in property <length> monitor-x;
+    in property <length> monitor-y;
+    in property <length> monitor-w;
+    in property <[string]> tools;
+    in-out property <int> tool;
+    in-out property <color> ink: #e83759;
+    in-out property <int> stroke: 3;
+    in-out property <bool> borders: true;
+    // Open dialog panel: "", "color", "label", "save" or "new".
+    in-out property <string> panel;
+    in property <string> status;
+    // The ScreenGrab hand-off is running: input waits.
+    in property <bool> busy;
+    in property <bool> label-is-text;
+    in-out property <string> label-text;
+    in-out property <color> label-color;
+    in property <[string]> families;
+    in-out property <string> label-family;
+    in-out property <int> label-size: 10;
+    in-out property <bool> label-bold;
+    in-out property <bool> label-italic;
+    in-out property <string> save-path;
+    in-out property <int> new-scope;
+    in-out property <int> new-delay;
+    in-out property <bool> new-pointer;
+    out property <length> bar-x: bar.x;
+    out property <length> bar-y: bar.y;
+    out property <length> bar-w: bar.width;
+    out property <length> bar-h: bar.height;
+    // kind is "down", "move" or "up".
+    callback pointer(kind: string, x: length, y: length, shift: bool);
+    callback key(text: string, control: bool, shift: bool, alt: bool) -> bool;
+    callback key-up(text: string);
+    callback tool-chosen(index: int);
+    callback borders-toggled();
+    callback undo();
+    callback redo();
+    callback copy();
+    callback cancel();
+    callback save();
+    callback screengrab();
+    callback recapture();
+    callback label-ok();
+    callback color-typed(text: string, for-label: bool);
+    callback import-done(opened: bool);
+    public function grab-keys() {
+        keys.focus();
+    }
+    title: "DoroShell capture";
+    no-frame: true;
+    background: black;
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt) ? accept : reject
+        }
+        key-released(event) => {
+            root.key-up(event.text);
+            accept
+        }
+
+        Image {
+            x: 0;
+            y: 0;
+            width: self.source.width * 1px;
+            height: self.source.height * 1px;
+            source: root.frame;
+        }
+
+        // Four panes around the undimmed region.
+        for pane in [
+            { x: 0px, y: 0px, w: root.width, h: root.box-y },
+            { x: 0px, y: root.box-y + root.box-h, w: root.width, h: root.height - root.box-y - root.box-h },
+            { x: 0px, y: root.box-y, w: root.box-x, h: root.box-h },
+            { x: root.box-x + root.box-w, y: root.box-y, w: root.width - root.box-x - root.box-w, h: root.box-h },
+        ]: Rectangle {
+            visible: root.box-visible;
+            x: pane.x;
+            y: pane.y;
+            width: pane.w;
+            height: pane.h;
+            background: #0000005a;
+        }
+        if root.box-visible: Rectangle {
+            x: root.box-x;
+            y: root.box-y;
+            width: root.box-w;
+            height: root.box-h;
+            border-width: 1px;
+            border-color: white;
+        }
+
+        if root.lens-visible: Rectangle {
+            x: root.lens-x;
+            y: root.lens-y;
+            width: 77px;
+            height: 77px;
+            background: black;
+            Image {
+                width: 77px;
+                height: 77px;
+                source: root.lens;
+                image-rendering: pixelated;
+            }
+            Rectangle {
+                border-width: 1px;
+                border-color: white;
+            }
+            Rectangle {
+                x: 35px;
+                y: 35px;
+                width: 7px;
+                height: 7px;
+                border-width: 1px;
+                border-color: white;
+            }
+        }
+
+        TouchArea {
+            mouse-cursor: crosshair;
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.move {
+                    root.pointer("move", self.mouse-x, self.mouse-y, event.modifiers.shift);
+                } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                    keys.focus();
+                    root.pointer("down", self.mouse-x, self.mouse-y, event.modifiers.shift);
+                } else if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
+                    root.pointer("up", self.mouse-x, self.mouse-y, event.modifiers.shift);
+                }
+            }
+        }
+
+        bar := Rectangle {
+            x: root.monitor-x + max(0px, (root.monitor-w - self.width) / 2);
+            y: root.monitor-y + 8px;
+            width: self.preferred-width;
+            height: self.preferred-height;
+            background: @linear-gradient(180deg, #fff9fd, #f8d9ed);
+            border-width: 1px;
+            border-color: #b75d91;
+            border-radius: 4px;
+            // Clicks on the toolbar never reach the picture below it.
+            TouchArea { }
+
+            VerticalLayout {
+                padding: 6px;
+                spacing: 5px;
+                HorizontalLayout {
+                    spacing: 5px;
+                    ComboBox {
+                        model: root.tools;
+                        current-index <=> root.tool;
+                        selected => {
+                            root.tool-chosen(self.current-index);
+                            keys.focus();
+                        }
+                    }
+                    Button {
+                        text: "Color";
+                        clicked => {
+                            root.panel = root.panel == "color" ? "" : "color";
+                            keys.focus();
+                        }
+                    }
+                    SpinBox {
+                        accessible-label: "Stroke width";
+                        minimum: 1;
+                        maximum: 100;
+                        value <=> root.stroke;
+                    }
+                    Button {
+                        text: "Undo";
+                        clicked => {
+                            root.undo();
+                            keys.focus();
+                        }
+                    }
+                    Button {
+                        text: "Redo";
+                        clicked => {
+                            root.redo();
+                            keys.focus();
+                        }
+                    }
+                    Button {
+                        text: "New capture…";
+                        clicked => {
+                            root.new-scope = 0;
+                            root.new-delay = 0;
+                            root.new-pointer = false;
+                            root.panel = "new";
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 5px;
+                    CheckBox {
+                        text: "Include window borders";
+                        checked <=> root.borders;
+                        toggled => {
+                            root.borders-toggled();
+                            keys.focus();
+                        }
+                    }
+                    Button {
+                        text: "Copy";
+                        clicked => {
+                            root.copy();
+                        }
+                    }
+                    Button {
+                        text: "Save…";
+                        clicked => {
+                            root.panel = "save";
+                        }
+                    }
+                    Button {
+                        text: "Cancel";
+                        clicked => {
+                            root.cancel();
+                        }
+                    }
+                    Button {
+                        text: "Open in ScreenGrab";
+                        clicked => {
+                            root.screengrab();
+                            keys.focus();
+                        }
+                    }
+                }
+                if root.panel == "color": Swatches {
+                    current: root.ink;
+                    picked(shade) => {
+                        root.ink = shade;
+                        root.panel = "";
+                        keys.focus();
+                    }
+                    typed(text) => {
+                        root.color-typed(text, false);
+                    }
+                }
+                if root.panel == "label": VerticalLayout {
+                    spacing: 5px;
+                    HorizontalLayout {
+                        spacing: 5px;
+                        Text {
+                            text: "Label";
+                            color: #351329;
+                            vertical-alignment: center;
+                        }
+                        LineEdit {
+                            text <=> root.label-text;
+                            init => {
+                                self.focus();
+                            }
+                            accepted => {
+                                root.label-ok();
+                            }
+                        }
+                    }
+                    if root.label-is-text: HorizontalLayout {
+                        spacing: 5px;
+                        ComboBox {
+                            model: root.families;
+                            current-value <=> root.label-family;
+                        }
+                        SpinBox {
+                            accessible-label: "Font size in points";
+                            minimum: 4;
+                            maximum: 200;
+                            value <=> root.label-size;
+                        }
+                        CheckBox {
+                            text: "Bold";
+                            checked <=> root.label-bold;
+                        }
+                        CheckBox {
+                            text: "Italic";
+                            checked <=> root.label-italic;
+                        }
+                    }
+                    Swatches {
+                        current: root.label-color;
+                        picked(shade) => {
+                            root.label-color = shade;
+                        }
+                        typed(text) => {
+                            root.color-typed(text, true);
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 5px;
+                        alignment: end;
+                        Button {
+                            text: "OK";
+                            clicked => {
+                                root.label-ok();
+                            }
+                        }
+                        Button {
+                            text: "Cancel";
+                            clicked => {
+                                root.panel = "";
+                                keys.focus();
+                            }
+                        }
+                    }
+                }
+                if root.panel == "save": HorizontalLayout {
+                    spacing: 5px;
+                    Text {
+                        text: "PNG file";
+                        color: #351329;
+                        vertical-alignment: center;
+                    }
+                    LineEdit {
+                        min-width: 320px;
+                        text <=> root.save-path;
+                        init => {
+                            self.focus();
+                        }
+                        accepted => {
+                            root.save();
+                        }
+                    }
+                    Button {
+                        text: "Save";
+                        clicked => {
+                            root.save();
+                        }
+                    }
+                    Button {
+                        text: "Cancel";
+                        clicked => {
+                            root.panel = "";
+                            keys.focus();
+                        }
+                    }
+                }
+                if root.panel == "new": HorizontalLayout {
+                    spacing: 5px;
+                    ComboBox {
+                        model: ["Full desktop", "Monitor under pointer"];
+                        current-index <=> root.new-scope;
+                    }
+                    Text {
+                        text: "Delay (s)";
+                        color: #351329;
+                        vertical-alignment: center;
+                    }
+                    SpinBox {
+                        minimum: 0;
+                        maximum: 60;
+                        value <=> root.new-delay;
+                    }
+                    CheckBox {
+                        text: "Include pointer";
+                        checked <=> root.new-pointer;
+                    }
+                    Button {
+                        text: "OK";
+                        clicked => {
+                            root.recapture();
+                        }
+                    }
+                    Button {
+                        text: "Cancel";
+                        clicked => {
+                            root.panel = "";
+                            keys.focus();
+                        }
+                    }
+                }
+                if root.status != "": Text {
+                    text: root.status;
+                    color: #a01040;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        if root.busy: TouchArea { }
+    }
+}

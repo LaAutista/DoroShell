@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+use crate::{b64, xfwm4, Res};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+pub const PRESETS: [&str; 4] = ["windows", "polar", "heretic", "spring"];
+pub const WM_THEME: &str = "DoroShell";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Edit {
+    pub path: String,
+    pub kind: &'static str,
+    pub section: String,
+    pub key: String,
+    pub desired: String,
+}
+
+pub type Palette = BTreeMap<String, String>;
+
+pub fn palette(preset: &str) -> Res<Palette> {
+    let row = match preset {
+        "windows" => "#fff5fb #f4dce9 #351329 #715064 #934369 #edafd2 #773353 #b9799e #a2748a",
+        "polar" => "#f4fbff #dceef9 #14324a #46647a #28618d #a8d5f4 #244f73 #7aa7c5 #67849e",
+        "heretic" => "#222124 #302c30 #f8eeee #c3aeb6 #d97682 #70323d #211c20 #a65c68 #838083",
+        "spring" => "#fffdf0 #e6edd0 #243b23 #53694d #466e37 #c0d89c #3c5a30 #849b64 #728869",
+        _ => return Err("Choose windows, polar, heretic or spring.".into()),
+    };
+    let roles = "base window ink muted accent selection side edge tray";
+    let mut p = Palette::new();
+    for (role, color) in roles.split(' ').zip(row.split(' ')) {
+        let [r, g, b] = rgb(color);
+        p.insert(role.into(), color.into());
+        p.insert(format!("{role}RGB"), format!("{r},{g},{b}"));
+    }
+    Ok(p)
+}
+
+pub fn rgb(color: &str) -> [u8; 3] {
+    [1, 3, 5].map(|i| u8::from_str_radix(&color[i..i + 2], 16).expect("palette colour"))
+}
+
+fn template(file: &str) -> &'static str {
+    match file {
+        "start-theme-glass.qss" => include_str!("../templates/start-theme-glass.qss"),
+        "panel-theme-glass.qss" => include_str!("../templates/panel-theme-glass.qss"),
+        "scheme.colors" => include_str!("../templates/scheme.colors"),
+        "kate.json" => include_str!("../templates/kate.json"),
+        "themerc" => include_str!("../templates/themerc"),
+        "xfwm4-themerc" => include_str!("../templates/xfwm4-themerc"),
+        _ => unreachable!("theme template {file}"),
+    }
+}
+
+fn render(file: &str, mut p: Palette, glass: bool) -> String {
+    for (name, key, alpha) in [
+        ("frame_top", "window", "ed"),
+        ("frame_accent", "selection", "e0"),
+        ("place_side", "side", "ed"),
+        ("surface", "window", "f0"),
+        ("shine", "selection", "f0"),
+    ] {
+        let shaded = if glass { format!("#{alpha}{}", &p[key][1..]) } else { p[key].clone() };
+        p.insert(name.into(), shaded);
+    }
+    let mut text = template(file).to_string();
+    for (key, value) in &p {
+        text = text.replace(&format!("@{key}@"), value);
+    }
+    // Existing RC2 receipts compare the entire stylesheet, including the
+    // indentation after its final newline.
+    if file.ends_with(".qss") {
+        text += "    ";
+    }
+    text
+}
+
+/// `legacy` reproduces the C++ inventory (Openbox) so that its receipts verify and restore.
+pub fn edits(preset: &str, legacy: bool) -> Res<Vec<Edit>> {
+    let p = palette(preset)?;
+    let mut all = Vec::new();
+    let mut file = |name: String, bytes: &[u8]| {
+        all.push(Edit { path: name, kind: "file", section: String::new(), key: String::new(), desired: b64(bytes) })
+    };
+    for prefix in ["start-theme", "panel-theme"] {
+        for glass in [false, true] {
+            let suffix = if glass { "-glass.qss" } else { ".qss" };
+            let source = format!("{prefix}-glass.qss");
+            file(format!(".config/doroshell/{prefix}{suffix}"), render(&source, p.clone(), glass).as_bytes());
+        }
+    }
+    file(".local/share/color-schemes/DoroShell.colors".into(), render("scheme.colors", p.clone(), false).as_bytes());
+    file(
+        ".local/share/org.kde.syntax-highlighting/themes/doroshell.theme".into(),
+        render("kate.json", p.clone(), false).as_bytes(),
+    );
+    if legacy {
+        file(".local/share/themes/DoroShell/openbox-3/themerc".into(), render("themerc", p.clone(), false).as_bytes());
+    } else {
+        let dir = format!(".local/share/themes/{WM_THEME}/xfwm4/");
+        file(format!("{dir}themerc"), render("xfwm4-themerc", p.clone(), false).as_bytes());
+        for (name, bytes) in xfwm4::pixmaps(&p) {
+            file(format!("{dir}{name}.xpm"), &bytes);
+        }
+    }
+    let mut ini = |path: &str, section: &str, key: &str, value: &str| {
+        all.push(Edit {
+            path: format!(".config/{path}"),
+            kind: "ini",
+            section: section.into(),
+            key: key.into(),
+            desired: value.into(),
+        })
+    };
+    ini("doroshell/theme.conf", "Theme", "name", preset);
+    for app in ["katerc", "dolphinrc"] {
+        ini(app, "UiSettings", "ColorScheme", "DoroShell");
+        ini(app, "KDE", "widgetStyle", "Fusion");
+    }
+    ini("katerc", "KTextEditor Renderer", "Color Theme", "DoroShell");
+    ini("katerc", "KTextEditor Renderer", "Auto Color Theme Selection", "false");
+    for (key, role) in [
+        ("base_color", "base"),
+        ("window_color", "window"),
+        ("text_color", "ink"),
+        ("window_text_color", "ink"),
+        ("highlight_color", "selection"),
+        ("highlighted_text_color", "ink"),
+        ("link_color", "accent"),
+        ("link_visited_color", "muted"),
+        ("tooltip_base_color", "base"),
+        ("tooltip_text_color", "ink"),
+    ] {
+        ini("lxqt/lxqt.conf", "Palette", key, &p[role]);
+    }
+    ini("lxqt/lxqt.conf", "Qt", "style", "Fusion");
+    ini("lxqt/lxqt.conf", "General", "icon_theme", if preset == "heretic" { "breeze-dark" } else { "breeze" });
+    ini("lxqt/lxqt.conf", "General", "icon_follow_color_scheme", "false");
+    if legacy {
+        all.push(Edit {
+            path: ".config/openbox/rc.xml".into(),
+            kind: "obtheme",
+            section: String::new(),
+            key: String::new(),
+            desired: "DoroShell".into(),
+        });
+    }
+    Ok(all)
+}
+
+pub fn generate(preset: &str, destination: &str) -> Res<()> {
+    let plan = edits(preset, false)?;
+    let root = std::path::absolute(destination).map_err(|_| "Choose a new output directory.")?;
+    if root.symlink_metadata().is_ok() {
+        return Err("Choose a new output directory.".into());
+    }
+    std::fs::create_dir(&root).map_err(|_| "Cannot create theme output directory.")?;
+    for e in plan.iter().filter(|e| e.kind == "file") {
+        let file = root.join(&e.path);
+        std::fs::create_dir_all(file.parent().unwrap_or(Path::new("/")))
+            .map_err(|_| "Cannot create theme output path.")?;
+        let bytes = crate::unb64(&e.desired).ok_or("Invalid saved theme file.")?;
+        std::fs::write(&file, bytes).map_err(|_| format!("Cannot write {}", file.display()))?;
+    }
+    Ok(())
+}

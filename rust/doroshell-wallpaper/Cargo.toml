@@ -1,0 +1,10 @@
+[package]
+name = "doroshell-wallpaper"
+description = "Video wallpaper switch: open its preferences, pause, resume, turn off, or report status"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json = "1"
+libc = "0.2"

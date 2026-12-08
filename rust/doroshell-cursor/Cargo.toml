@@ -1,0 +1,18 @@
+[package]
+name = "doroshell-cursor"
+description = "Generate and manage DoroShell animated loading cursors"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "gif", "webp"] }
+serde_json = "1"
+base64 = "0.23"
+sha2 = "0.10"
+rustix = { version = "1", features = ["fs", "process"] }
+
+[dev-dependencies]
+# Only the ignored private-display test: load the theme the way X clients do and read the shown cursor back.
+x11rb = { version = "0.13", features = ["cursor", "xfixes"] }

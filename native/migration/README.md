@@ -8,4 +8,6 @@ The migrator checks menu hashes, panel hashes and per-module file evidence befor
 
 Legacy shortcut paths receive a native executable that forwards arguments directly to the selected bundle. Panel and input launchers check for unresolved shared-library symbols. A broken selection requests a background repair and starts the distribution component. Desktop startup delegates its integrity checks and stock fallback to `doroshell-desktop`.
 
+For early Python installations, the upgrade keeps the existing panel profile and adds the Wi-Fi desktop entry if the verified Start installation predates it. Some early panel rebuilds updated the Python launcher's executable path without updating the receipt. The migrator accepts that change only when substituting the earlier build path reproduces the recorded SHA-256. Undo restores the exact launcher that was active before the upgrade and removes the Wi-Fi entry if the upgrade created it.
+
 The native `doroshell-wallpaper` command opens the wallpaper preferences by default. It also supports `off`, `pause`, `resume` and `status`. The mutation commands use the same configuration file and lock as the graphical wallpaper controls.

@@ -1,0 +1,16 @@
+[package]
+name = "doroshell-theme"
+description = "Installs and restores the coordinated Doro palettes, transactionally."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64 = "0.23"
+libc = "0.2"
+regex = "1"
+roxmltree = "0.21"
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

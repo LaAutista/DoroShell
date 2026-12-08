@@ -1,0 +1,35 @@
+[package]
+name = "doroshell-capture"
+description = "DoroShell screenshot tool: freeze, select, annotate, redact, save or copy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[lib]
+# No doc examples; rustdoc is not part of every toolchain install.
+doctest = false
+
+[[bin]]
+name = "doroshell-screenshot"
+path = "src/main.rs"
+
+# Runs itself as the fake ScreenGrab importer, as native/capture/import_test.cpp did.
+[[test]]
+name = "import"
+harness = false
+
+[dependencies]
+# ~: the winit hooks are an unstable Slint feature tied to this minor release.
+slint = { version = "~1.19", features = ["unstable-winit-030", "image-default-formats"] }
+x11rb = { version = "0.13", features = ["randr", "xfixes"] }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+ab_glyph = "0.2"
+fontdb = "0.24"
+png = "0.18"
+
+[build-dependencies]
+slint-build = "~1.19"
+
+[dev-dependencies]
+x11rb = { version = "0.13", features = ["xtest"] }

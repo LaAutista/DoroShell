@@ -1,0 +1,117 @@
+diff --git a/plugin-taskbar/lxqtgrouppopup.cpp b/plugin-taskbar/lxqtgrouppopup.cpp
+index a71ca2b..80f3733 100644
+--- a/plugin-taskbar/lxqtgrouppopup.cpp
++++ b/plugin-taskbar/lxqtgrouppopup.cpp
+@@ -35,6 +35,7 @@
+ #include <QDrag>
+ #include <QMimeData>
+ #include <QLayout>
++#include <QToolButton>
+ #include <QPainter>
+ #include <QStyleOption>
+ #include <QDebug>
+@@ -174,6 +175,24 @@ int LXQtGroupPopup::indexOf(LXQtTaskButton *button)
+ void LXQtGroupPopup::addButton(LXQtTaskButton *button)
+ {
+     layout()->addWidget(button);
++
++    // DoroShell: a red close button at the right end of each window row.
++    // It is a child of the row, so the popup layout still holds only task buttons.
++    button->setStyleSheet(QStringLiteral("LXQtTaskButton { padding-right: %1px; }").arg(closeButtonSpace));
++    QToolButton *close = new QToolButton(button);
++    close->setObjectName(QStringLiteral("DoroShellCloseWindow"));
++    close->setText(QStringLiteral("\u2715"));
++    close->setToolTip(tr("Close"));
++    close->setAccessibleName(tr("Close"));
++    close->setFocusPolicy(Qt::NoFocus);
++    close->setFixedSize(18, 18);
++    close->setStyleSheet(QStringLiteral(
++        "QToolButton { color: white; background: #d9304f; border: none; border-radius: 3px; padding: 0; font-weight: bold; }"
++        "QToolButton:hover { background: #f2476a; }"));
++    QGridLayout *row = new QGridLayout(button);
++    row->setContentsMargins(0, 0, 3, 0);
++    row->addWidget(close, 0, 0, Qt::AlignAbsolute | Qt::AlignRight | Qt::AlignVCenter);
++    connect(close, &QToolButton::clicked, button, &LXQtTaskButton::closeApplication);
+ }
+ 
+ void LXQtGroupPopup::closeTimerSlot()
+diff --git a/plugin-taskbar/lxqtgrouppopup.h b/plugin-taskbar/lxqtgrouppopup.h
+index 5db4233..484bce1 100644
+--- a/plugin-taskbar/lxqtgrouppopup.h
++++ b/plugin-taskbar/lxqtgrouppopup.h
+@@ -57,6 +57,7 @@ public:
+     QLayoutItem * itemAt(int i) { return layout()->itemAt(i); }
+     int spacing() { return layout()->spacing(); }
+     void addButton(LXQtTaskButton* button);
++    static constexpr int closeButtonSpace = 24; // DoroShell: room kept for the row close button
+     void removeWidget(QWidget *button) { layout()->removeWidget(button); }
+ 
+ protected:
+diff --git a/plugin-taskbar/lxqttaskgroup.cpp b/plugin-taskbar/lxqttaskgroup.cpp
+index bdbbdf5..5ad004d 100644
+--- a/plugin-taskbar/lxqttaskgroup.cpp
++++ b/plugin-taskbar/lxqttaskgroup.cpp
+@@ -41,6 +41,7 @@
+ #include <QMimeData>
+ #include <QFocusEvent>
+ #include <QDragLeaveEvent>
++#include <QScreen>
+ #include <QStringBuilder>
+ #include <QMenu>
+ #include <XdgIcon>
+@@ -450,8 +451,7 @@ void LXQtTaskGroup::recalculateFrameIfVisible()
+     if (mPopup->isVisible())
+     {
+         recalculateFrameSize();
+-        if (plugin()->panel()->position() == ILXQtPanel::PositionBottom)
+-            recalculateFramePosition();
++        recalculateFramePosition();
+     }
+ }
+ 
+@@ -565,7 +565,7 @@ QSize LXQtTaskGroup::recalculateFrameSize()
+     mPopup->setMaximumHeight(1000);
+     mPopup->setMinimumHeight(0);
+ 
+-    int hh = recalculateFrameWidth();
++    const int hh = std::min(recalculateFrameWidth(), screen()->geometry().width());
+     mPopup->setMaximumWidth(hh);
+     mPopup->setMinimumWidth(0);
+ 
+@@ -595,7 +595,8 @@ int LXQtTaskGroup::recalculateFrameWidth() const
+     int txtWidth = 0;
+     for (LXQtTaskButton *btn : std::as_const(mButtonHash))
+         txtWidth = std::max(fm.horizontalAdvance(btn->text()), txtWidth);
+-    return iconSize().width() + std::min(txtWidth, max) + 30/* give enough room to margins and borders*/;
++    return iconSize().width() + std::min(txtWidth, max) + 30/* give enough room to margins and borders*/
++        + LXQtGroupPopup::closeButtonSpace;
+ }
+ 
+ /************************************************
+@@ -603,25 +604,7 @@ int LXQtTaskGroup::recalculateFrameWidth() const
+  ************************************************/
+ QPoint LXQtTaskGroup::recalculateFramePosition()
+ {
+-    // Set position
+-    int x_offset = 0, y_offset = 0;
+-    switch (plugin()->panel()->position())
+-    {
+-    case ILXQtPanel::PositionTop:
+-        y_offset += height();
+-        break;
+-    case ILXQtPanel::PositionBottom:
+-        y_offset = -recalculateFrameHeight();
+-        break;
+-    case ILXQtPanel::PositionLeft:
+-        x_offset += width();
+-        break;
+-    case ILXQtPanel::PositionRight:
+-        x_offset = -recalculateFrameWidth();
+-        break;
+-    }
+-
+-    QPoint pos = mapToGlobal(QPoint(x_offset, y_offset));
++    const QPoint pos = plugin()->panel()->calculatePopupWindowPos(mapToGlobal(QPoint()), mPopup->size()).topLeft();
+     mPopup->move(pos);
+ 
+     return pos;

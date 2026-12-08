@@ -1,0 +1,26 @@
+[package]
+name = "doroshell-settings"
+description = "DoroShell Settings hub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[dependencies]
+# ~: the winit hooks are an unstable Slint feature tied to this minor release.
+slint = { version = "~1.19", features = ["unstable-winit-030", "image-default-formats"] }
+gio = "0.22"
+freedesktop-icons = "0.4"
+serde_json = "1"
+
+[build-dependencies]
+slint-build = "~1.19"
+
+[lib]
+# No doc examples; rustdoc is not installed on the build machine.
+doctest = false
+
+[[test]]
+# Own main: the test binary doubles as the fake sibling programs, as the C++ test did.
+name = "actions"
+harness = false

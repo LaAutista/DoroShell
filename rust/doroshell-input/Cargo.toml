@@ -1,0 +1,41 @@
+[package]
+name = "doroshell-input"
+description = "DoroShell mouse and touchpad tools: per-device overrides, session helper and dialog launcher"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[lib]
+doctest = false
+
+[[bin]]
+name = "doroshell-input-preferences"
+path = "src/bin/preferences.rs"
+
+[[bin]]
+name = "doroshell-input-overrides"
+path = "src/bin/overrides.rs"
+
+[[bin]]
+name = "doroshell-config-input"
+path = "src/bin/launcher.rs"
+
+[[test]]
+name = "launch"
+harness = false # the test binary doubles as the fake dialog, so it needs the real argv
+
+[dependencies]
+slint = { version = "~1.19", features = ["unstable-winit-030", "image-default-formats"] }
+gio = "0.22"
+x11rb = { version = "0.13", features = ["xinput"] }
+serde_json = "1"
+udev = "0.9"
+libc = "0.2"
+
+[build-dependencies]
+slint-build = "~1.19"
+
+[dev-dependencies]
+tempfile = "3"
+image = { version = "0.25", default-features = false, features = ["png"] }

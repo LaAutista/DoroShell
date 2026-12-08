@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Settings hub: tabs of links to the DoroShell tools, plus the theme and cursor pages.
+import { Button, CheckBox, ComboBox, LineEdit, ListView, TextEdit } from "std-widgets.slint";
+
+export struct Entry {
+    id: int,
+    label: string,
+    enabled: bool,
+    note: string,
+}
+
+export struct FileItem {
+    name: string,
+    folder: bool,
+}
+
+component Links inherits VerticalLayout {
+    in property <[Entry]> entries;
+    in property <bool> busy;
+    callback activate(id: int);
+    alignment: start;
+    spacing: 6px;
+    for entry in entries: HorizontalLayout {
+        spacing: 8px;
+        Button {
+            text: entry.label;
+            enabled: entry.enabled && !busy;
+            clicked => {
+                activate(entry.id);
+            }
+        }
+        // Slint has no tooltips: the reason a button is disabled is written beside it.
+        if !entry.enabled: Text {
+            horizontal-stretch: 0;
+            vertical-alignment: center;
+            text: entry.note;
+            color: #795369;
+        }
+    }
+}
+
+component Sheet inherits Rectangle {
+    border-radius: 9px;
+    border-width: 1px;
+    border-color: #b75d91;
+    background: #fff9fd;
+}
+
+export component Hub inherits Window {
+    in property <[[Entry]]> pages;
+    in property <[string]> presets;
+    in property <[string]> sources;
+    in property <bool> busy;
+    in property <bool> theme-available;
+    in property <bool> cursor-available;
+    in property <string> theme-status;
+    in property <string> cursor-status;
+    in property <string> chooser-dir;
+    in property <[FileItem]> chooser-items;
+    in-out property <int> tab;
+    in-out property <int> preset;
+    in-out property <int> source;
+    in-out property <string> cursor-file;
+    in-out property <bool> pink;
+    in-out property <string> error;
+    in-out property <bool> choosing;
+    callback activate(id: int);
+    callback theme(operation: string);
+    callback cursor(operation: string);
+    callback tab-changed(index: int);
+    callback browse();
+    callback pick(index: int);
+    callback close-hub();
+
+    in property <image> window-icon;
+    title: "DoroShell Settings";
+    icon: window-icon;
+    preferred-width: 570px;
+    preferred-height: 380px;
+    min-width: 480px;
+    min-height: 320px;
+    default-font-size: 13px;
+
+    public function select(index: int) {
+        if (index != tab) {
+            tab = index;
+            tab-changed(index);
+        }
+    }
+
+    Rectangle {
+        background: @linear-gradient(140deg, #f8b9df 0%, #993d71 12%, #e19dc5 28%, #86345e 46%, #b54e83 49%, #713452 68%, #b85187 86%, #f6b2d5 100%);
+    }
+
+    VerticalLayout {
+        padding: 10px;
+        spacing: 0px;
+
+        HorizontalLayout {
+            alignment: start;
+            padding-left: 8px;
+            spacing: 2px;
+            for label[index] in ["Start", "Desktop", "Mouse & Touchpad", "Applications", "Appearance", "Cursor"]: Rectangle {
+                height: 30px;
+                border-top-left-radius: 6px;
+                border-top-right-radius: 6px;
+                border-width: key.has-focus ? 2px : 1px;
+                border-color: key.has-focus ? #ad5086 : #d9acc7;
+                background: index == tab ? #fff9fd : area.has-hover ? #f5d1e6 : #edafd2;
+                accessible-role: AccessibleRole.tab;
+                accessible-label: label;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    Text {
+                        vertical-alignment: center;
+                        text: label;
+                        color: #351329;
+                    }
+                }
+                key := FocusScope {
+                    enabled: !busy;
+                    key-pressed(event) => {
+                        if (event.text == Key.Return || event.text == " ") {
+                            select(index);
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+                area := TouchArea {
+                    enabled: !busy;
+                    clicked => {
+                        key.focus();
+                        select(index);
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: 9px;
+            border-width: 1px;
+            border-color: #d9acc7;
+            background: @linear-gradient(145deg, #fff9fd 0%, #fbeaf5 44%, #fff5fc 47%, #f8d9ed 76%, #fff5fb 100%);
+            VerticalLayout {
+                padding: 12px;
+                if tab < 4: Links {
+                    entries: pages[tab];
+                    busy: busy;
+                    activate(id) => {
+                        root.activate(id);
+                    }
+                }
+                if tab == 4: VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 0;
+                            vertical-alignment: center;
+                            text: "DoroShell theme";
+                            color: #351329;
+                        }
+                        ComboBox {
+                            model: presets;
+                            current-index <=> root.preset;
+                            enabled: theme-available && !busy;
+                            accessible-label: "DoroShell theme";
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Button {
+                            text: "Preview";
+                            enabled: theme-available && !busy;
+                            clicked => {
+                                theme("--plan");
+                            }
+                        }
+                        Button {
+                            text: "Apply";
+                            enabled: theme-available && !busy;
+                            clicked => {
+                                theme("--apply");
+                            }
+                        }
+                        Button {
+                            text: "Restore previous theme";
+                            enabled: theme-available && !busy;
+                            clicked => {
+                                theme("--restore");
+                            }
+                        }
+                    }
+                    TextEdit {
+                        read-only: true;
+                        wrap: word-wrap;
+                        text: theme-status;
+                        accessible-label: "Theme status and result";
+                    }
+                    Links {
+                        vertical-stretch: 0;
+                        entries: pages[4];
+                        busy: busy;
+                        activate(id) => {
+                            root.activate(id);
+                        }
+                    }
+                }
+                if tab == 5: VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 0;
+                            vertical-alignment: center;
+                            text: "Loading animation";
+                            color: #351329;
+                        }
+                        ComboBox {
+                            model: sources;
+                            current-index <=> root.source;
+                            enabled: cursor-available && !busy;
+                            accessible-label: "Loading animation";
+                        }
+                    }
+                    if source == 2: HorizontalLayout {
+                        spacing: 6px;
+                        LineEdit {
+                            text <=> root.cursor-file;
+                            placeholder-text: "Animation file";
+                            enabled: cursor-available && !busy;
+                            accessible-label: "Custom cursor animation";
+                        }
+                        Button {
+                            horizontal-stretch: 0;
+                            text: "Browse…";
+                            enabled: cursor-available && !busy;
+                            clicked => {
+                                browse();
+                            }
+                        }
+                    }
+                    CheckBox {
+                        text: "Use a pink normal pointer";
+                        checked <=> root.pink;
+                        enabled: cursor-available && !busy;
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Button {
+                            text: "Preview";
+                            enabled: cursor-available && !busy;
+                            clicked => {
+                                cursor("--plan");
+                            }
+                        }
+                        Button {
+                            text: "Apply";
+                            enabled: cursor-available && !busy;
+                            clicked => {
+                                cursor("--apply");
+                            }
+                        }
+                        Button {
+                            text: "Restore previous cursor";
+                            enabled: cursor-available && !busy;
+                            clicked => {
+                                cursor("--rollback");
+                            }
+                        }
+                    }
+                    TextEdit {
+                        read-only: true;
+                        wrap: word-wrap;
+                        text: cursor-status;
+                        accessible-label: "Cursor plan and result";
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 0;
+            alignment: end;
+            padding-top: 8px;
+            Button {
+                text: "Close";
+                clicked => {
+                    close-hub();
+                }
+            }
+        }
+    }
+
+    if choosing: Rectangle {
+        background: #35132980;
+        TouchArea { }
+        Sheet {
+            width: parent.width - 40px;
+            height: parent.height - 40px;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 8px;
+                Text {
+                    text: "Choose animated cursor (*.png *.apng *.gif *.webp)";
+                    color: #351329;
+                    font-weight: 600;
+                }
+                Text {
+                    text: chooser-dir;
+                    color: #795369;
+                    overflow: elide;
+                }
+                ListView {
+                    for item[index] in chooser-items: Rectangle {
+                        height: 26px;
+                        border-radius: 4px;
+                        background: choice.has-hover ? #f5d1e6 : transparent;
+                        accessible-role: list-item;
+                        accessible-label: item.name;
+                        Text {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            vertical-alignment: center;
+                            text: item.folder ? item.name + "/" : item.name;
+                            font-weight: item.folder ? 600 : 400;
+                            color: #351329;
+                            overflow: elide;
+                        }
+                        choice := TouchArea {
+                            clicked => {
+                                pick(index);
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    Button {
+                        text: "Cancel";
+                        clicked => {
+                            choosing = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if error != "": Rectangle {
+        background: #35132980;
+        TouchArea { }
+        Sheet {
+            width: min(parent.width - 40px, 420px);
+            height: message.preferred-height;
+            accessible-role: none;
+            message := VerticalLayout {
+                padding: 14px;
+                spacing: 12px;
+                Text {
+                    text: error;
+                    wrap: word-wrap;
+                    color: #351329;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    Button {
+                        text: "OK";
+                        clicked => {
+                            error = "";
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

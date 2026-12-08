@@ -93,7 +93,7 @@ inline bool record(QString reason, const QJsonArray &differences, const QJsonArr
 class DoroDisplayControls : public QGroupBox {
 public:
     explicit DoroDisplayControls(const QStringList &helper, QWidget *parent = nullptr, const QByteArray &helperHash = {})
-        : QGroupBox(tr("Display (current session)"), parent), helper_(helper), helperHash_(helperHash) {
+        : QGroupBox(tr("Display"), parent), helper_(helper), helperHash_(helperHash) {
         auto form = new QFormLayout(this);
         form->setRowWrapPolicy(QFormLayout::WrapLongRows);
         output_ = new QComboBox(this); output_->setObjectName("displayOutput");
@@ -108,6 +108,18 @@ public:
         scope->setWordWrap(true);
         scope->setMinimumHeight(scope->fontMetrics().lineSpacing() * 5);
         form->addRow(scope);
+        // Whole-interface scale (text and controls), saved for every later login.
+        auto scaleRow = new QHBoxLayout;
+        scale_ = new QComboBox(this); scale_->setObjectName("displayScale");
+        scaleApply_ = new QPushButton(tr("Apply scale"), this); scaleApply_->setObjectName("displayScaleApply");
+        scaleApply_->setAutoDefault(false);
+        scaleRow->addWidget(scale_, 1); scaleRow->addWidget(scaleApply_);
+        form->addRow(tr("Scale:"), scaleRow);
+        auto scaleScope = new QLabel(tr("Makes text and controls larger everywhere. Newly opened windows use it at once; "
+            "log out and back in to resize the taskbar and desktop."), this);
+        scaleScope->setWordWrap(true);
+        form->addRow(scaleScope);
+        connect(scaleApply_, &QPushButton::clicked, this, [this] { applyScale(); });
         auto row = new QHBoxLayout;
         reload_ = new QPushButton(tr("Reload"), this); reload_->setObjectName("displayReload");
         apply_ = new QPushButton(tr("Test display changes"), this); apply_->setObjectName("displayApply");
@@ -165,6 +177,9 @@ private:
     QComboBox *output_, *rate_;
     QCheckBox *vsync_;
     QPushButton *reload_, *apply_, *keep_, *revert_;
+    QComboBox *scale_;
+    QPushButton *scaleApply_;
+    QPointer<QProcess> scaleProcess_;
     QLabel *status_;
     QPointer<QProcess> guard_;
     QPointer<QProcess> queryProcess_;
@@ -228,6 +243,27 @@ private:
         apply_->setEnabled(!busy && (rate_->count() || vsync_->isEnabled())); reload_->setEnabled(!busy);
         keep_->setVisible(bool(guard_)); revert_->setVisible(bool(guard_));
         keep_->setEnabled(false); revert_->setEnabled(false);
+        scale_->setEnabled(!busy && scale_->count()); scaleApply_->setEnabled(!busy && scale_->count() && !scaleProcess_);
+    }
+    void applyScale() {
+        if (guard_ || queryProcess_ || scaleProcess_ || scale_->currentIndex() < 0 || !verifyHelper()) return;
+        auto process = new QProcess(this); scaleProcess_ = process; scaleApply_->setEnabled(false);
+        auto timer = new QTimer(process); timer->setSingleShot(true); timer->start(12000);
+        connect(timer, &QTimer::timeout, process, [process] { process->kill(); });
+        connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError e) {
+            if (e == QProcess::FailedToStart) {
+                scaleProcess_ = nullptr; setBusy(false); setStatus(tr("Cannot start display helper. Scale was not changed.")); process->deleteLater();
+            }
+        });
+        connect(process, qOverload<int,QProcess::ExitStatus>(&QProcess::finished), this, [this, process](int code, QProcess::ExitStatus) {
+            const auto result = QJsonDocument::fromJson(process->readAllStandardOutput()).object();
+            scaleProcess_ = nullptr; setBusy(false);
+            setStatus(code == 0 && result[QStringLiteral("done")].toBool()
+                ? tr("Scale saved at %1%. Newly opened windows use it now; log out and back in for the taskbar and desktop.").arg(result[QStringLiteral("scale")].toInt())
+                : result[QStringLiteral("error")].toString(tr("Scale could not be saved.")));
+            process->deleteLater();
+        });
+        start(process, {QStringLiteral("scale"), QString::number(scale_->currentData().toInt())});
     }
     void fillRates() {
         rate_->clear();
@@ -290,6 +326,9 @@ private:
                     state_ = result;
                     for (const auto &entry : result[QStringLiteral("outputs")].toArray()) output_->addItem(entry.toObject()[QStringLiteral("name")].toString());
                     fillRates();
+                    scale_->clear();
+                    for (const auto &entry : result[QStringLiteral("scales")].toArray()) scale_->addItem(tr("%1%").arg(entry.toInt()), entry.toInt());
+                    scale_->setCurrentIndex(scale_->findData(result[QStringLiteral("scale")].toInt()));
                     vsync_->setTristate(result[QStringLiteral("vsync")].isNull());
                     vsync_->setCheckState(result[QStringLiteral("vsync")].isNull() ? Qt::PartiallyChecked : (result[QStringLiteral("vsync")].toInt() ? Qt::Checked : Qt::Unchecked));
                     setStatus(result[QStringLiteral("vsync_reason")].toString().isEmpty()
@@ -346,7 +385,7 @@ private:
                 if (message[QStringLiteral("done")].toBool()) process->setProperty("displayKept", message[QStringLiteral("kept")].toBool());
                 if (message.contains(QStringLiteral("error"))) setStatus(message[QStringLiteral("error")].toString());
                 if (message[QStringLiteral("done")].toBool()) setStatus(message[QStringLiteral("kept")].toBool()
-                    ? tr("Kept for this session.")
+                    ? (message[QStringLiteral("saved")].toBool() ? tr("Kept and saved. It is applied again at every login.") : tr("Kept for this session only; it could not be saved."))
                     : tr("Original settings restored."));
             }
         });

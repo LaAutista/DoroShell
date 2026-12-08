@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Click the red × beside a window in a taskbar group to close just that window. The application can still ask you to save your work.
+
 ## 0.3.0-rc.2 — Start menu
 
 Restore the original Start menu spacing, icons, portrait frame and grouped folder links across all four palettes.

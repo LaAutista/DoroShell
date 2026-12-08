@@ -76,7 +76,9 @@ void test(QString migrate, QString route) {
   check(QDir().mkpath(home) && QDir().mkpath(bundle),
         "Cannot prepare test paths");
   check(QFile::copy(migrate, bundle + "/doroshell-migrate") &&
-            QFile::copy(route, bundle + "/doroshell-route"),
+            QFile::copy(route, bundle + "/doroshell-route") &&
+            QFile::copy(QFileInfo(migrate).dir().filePath("doroshell-setup"),
+                        bundle + "/doroshell-setup"),
         "Cannot stage migration");
   QStringList args{"--home", home};
   auto call = [&](QString action) {

@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// DoroClipboard history: search field over the list of copies, driven from the keyboard or the mouse.
+import { ListView, Button, CheckBox } from "std-widgets.slint";
+
+export struct Copy {
+    label: string,
+    thumbnail: image,
+    pictured: bool,
+}
+
+export component History inherits Window {
+    in property <[Copy]> copies;
+    in-out property <int> current: 0;
+    in-out property <string> query <=> input.text;
+    in-out property <bool> paused <=> pause.checked;
+    callback search();
+    callback activate();
+    callback remove();
+    callback clear();
+    callback pause-toggled();
+    callback dismiss();
+    callback quit();
+    // Called from other threads' wake-ups: X events, capture results and commands are waiting.
+    callback pump();
+    public function focus-search() {
+        input.focus();
+    }
+    // Keep the selected row inside the visible part of the list.
+    public function reveal() {
+        if (current * row-height < -list.content-y) {
+            list.content-y = -current * row-height;
+        } else if ((current + 1) * row-height > list.visible-height - list.content-y) {
+            list.content-y = list.visible-height - (current + 1) * row-height;
+        }
+    }
+
+    title: "DoroClipboard";
+    icon: @image-url("clipboard.svg");
+    preferred-width: 440px;
+    preferred-height: 500px;
+    min-width: 360px;
+    min-height: 380px;
+    default-font-size: 14px;
+    forward-focus: input;
+
+    property <length> row-height: 44px;
+
+    function move(step: int) {
+        current = max(0, min(copies.length - 1, current + step));
+        reveal();
+    }
+
+    Rectangle {
+        background: @linear-gradient(140deg, #f8b9df 0%, #993d71 12%, #e19dc5 28%, #86345e 46%, #b54e83 49%, #713452 68%, #b85187 86%, #f6b2d5 100%);
+    }
+
+    FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.DownArrow) {
+                move(1);
+            } else if (event.text == Key.UpArrow) {
+                move(-1);
+            } else if (event.text == Key.Return && input.has-focus) {
+                activate();
+            } else if (event.text == Key.Escape) {
+                dismiss();
+            } else {
+                return reject;
+            }
+            accept
+        }
+
+        VerticalLayout {
+            padding: 10px;
+            spacing: 8px;
+
+            Rectangle {
+                border-radius: 9px;
+                border-width: 1px;
+                border-color: #d9acc7;
+                background: #fff9fd;
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 2px;
+                    Text {
+                        text: "DoroClipboard";
+                        font-size: 17px;
+                        font-weight: 700;
+                        color: #351329;
+                    }
+                    Text {
+                        text: "Session-only history • up to 50 copies\nPasswords may be copied as plain text. Pause before copying secrets.";
+                        wrap: word-wrap;
+                        font-size: 12px;
+                        color: #351329;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 34px;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: #b75d91;
+                background: #fff7fc;
+                input := TextInput {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    vertical-alignment: center;
+                    color: #351329;
+                    single-line: true;
+                    accessible-label: "Search clipboard history";
+                    edited => {
+                        search();
+                    }
+                }
+                if input.text == "": Text {
+                    x: 8px;
+                    vertical-alignment: center;
+                    text: "Search copied text";
+                    color: #795369;
+                }
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+                border-radius: 9px;
+                border-width: 1px;
+                border-color: #d9acc7;
+                background: @linear-gradient(145deg, #fff9fd 0%, #fbeaf5 44%, #fff5fc 47%, #f8d9ed 76%, #fff5fb 100%);
+                clip: true;
+                if copies.length == 0: Text {
+                    width: parent.width - 24px;
+                    text: "Copy text or an image to begin. Nothing is saved to disk.";
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                    color: #795369;
+                }
+                list := ListView {
+                    accessible-label: "Clipboard history";
+                    for copy[index] in copies: Rectangle {
+                        height: row-height;
+                        accessible-role: list-item;
+                        accessible-label: copy.label;
+                        Rectangle {
+                            x: 4px;
+                            y: 2px;
+                            width: parent.width - 8px;
+                            height: parent.height - 4px;
+                            border-radius: 4px;
+                            border-width: index == current ? 1px : 0px;
+                            border-color: #ad5086;
+                            background: index == current ? #edafd2 : area.has-hover ? #f5d1e6 : transparent;
+                        }
+                        if copy.pictured: Image {
+                            x: 10px;
+                            y: 4px;
+                            width: 36px;
+                            height: parent.height - 8px;
+                            image-fit: contain;
+                            source: copy.thumbnail;
+                        }
+                        Text {
+                            x: copy.pictured ? 54px : 12px;
+                            width: parent.width - self.x - 10px;
+                            vertical-alignment: center;
+                            text: copy.label;
+                            color: #351329;
+                            overflow: elide;
+                        }
+                        area := TouchArea {
+                            clicked => {
+                                current = index;
+                            }
+                            double-clicked => {
+                                current = index;
+                                activate();
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                Button {
+                    text: "Copy selected";
+                    enabled: copies.length > 0;
+                    clicked => {
+                        activate();
+                    }
+                }
+                Button {
+                    text: "Delete";
+                    enabled: copies.length > 0;
+                    clicked => {
+                        remove();
+                    }
+                }
+                Button {
+                    text: "Clear history";
+                    clicked => {
+                        clear();
+                    }
+                }
+            }
+
+            Rectangle {
+                border-radius: 6px;
+                background: #fff9fd;
+                VerticalLayout {
+                    padding: 6px;
+                    spacing: 6px;
+                    pause := CheckBox {
+                        text: "Pause collection";
+                        toggled => {
+                            pause-toggled();
+                        }
+                    }
+                    Button {
+                        text: "Quit and forget history";
+                        clicked => {
+                            quit();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

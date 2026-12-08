@@ -1,13 +1,13 @@
 # Optional native settings
 
-Run `doroshell-modules MODULE --plan` to preview a module. Use `--apply` to save it, `--status` to inspect ownership, `--undo` to remove it and `--recover` to finish an interrupted transaction. The helper uses the standard configuration paths under the selected home. LXQt and Openbox read the staged changes on their next normal startup.
+Run `doroshell-modules MODULE --plan` to preview a module. Use `--apply` to save it, `--status` to inspect ownership, `--undo` to remove it and `--recover` to finish an interrupted transaction. The helper uses the standard configuration paths under the selected home. LXQt and Xfwm4 read staged settings at login.
 
 | Module | Setting |
 | --- | --- |
 | `clipboard` | Add the clipboard quick-launch button immediately before Status Notifier on the DoroShell panel and start the history service at login. |
 | `dolphin`, `kate` | Set the directory or plain-text MIME association in both user MIME defaults files. |
 | `dolphin-dark`, `kate-dark` | Set the application’s colour scheme to Breeze Dark when that setting is independent of the managed DoroShell theme. Requires the Breeze Dark colour scheme. |
-| `single-desktop` | Set the Openbox desktop count and initial desktop to one. Existing rules assigning an application to another desktop must be reviewed first. |
+| `single-desktop` | Set Xfwm4’s `/general/workspace_count` to one. An upgrade carries an existing managed single-desktop choice across from Openbox and keeps its rollback record. |
 | `wallpaper-glass` | Enable the wallpaper-derived glass setting. |
 | `taskbar-size` | Set the icon size and task-button width on the DoroShell panel with `--taskbar-size small`, `medium` or `large`. |
 | `taskbar` | Set the stock LXQt panel1 taskbar style with `--taskbar-style icons` or `standard`. Applying this module detaches DockBarX from panel1. |

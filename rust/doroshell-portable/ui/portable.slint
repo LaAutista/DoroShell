@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Portable Start preferences: four actions, and a message page that replaces them for results and confirmations.
+import { ScrollView } from "std-widgets.slint";
+
+component DoroButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    callback clicked();
+    public function take-focus() {
+        scope.focus();
+    }
+
+    height: 32px;
+    border-radius: 5px;
+    border-width: scope.has-focus ? 2px : 1px;
+    border-color: scope.has-focus ? #ad5086 : #b75d91;
+    background: !enabled ? #f3e4ec : area.pressed ? #edafd2 : area.has-hover ? #f5d1e6 : #fff7fc;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => {
+        clicked();
+    }
+
+    Text {
+        text: root.text;
+        color: root.enabled ? #351329 : #9c7e8f;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // Above the focus scope, which would otherwise spend the first click on taking focus.
+    area := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            scope.focus();
+            root.clicked();
+        }
+    }
+}
+
+export component Portable inherits Window {
+    in property <string> notice;
+    // A file chooser is open: the actions wait for its answer.
+    in-out property <bool> busy;
+    // Empty heading = the action page; otherwise the message page.
+    in-out property <string> heading;
+    in-out property <string> body;
+    // Empty = information with OK only; otherwise a question with this button and Cancel.
+    in-out property <string> accept-label;
+    callback export();
+    callback import();
+    callback restore();
+    callback quit();
+    callback chosen(save: bool, path: string, error: string);
+    callback answer(accepted: bool);
+    // Cancel (or OK) is the default answer, as in the Qt dialog.
+    public function focus-default() {
+        dismiss.take-focus();
+    }
+
+    title: "Portable Start preferences";
+    preferred-width: 465px;
+    preferred-height: 320px;
+    min-width: 400px;
+    min-height: 300px;
+    default-font-size: 14px;
+
+    Rectangle {
+        background: @linear-gradient(140deg, #f8b9df 0%, #993d71 12%, #e19dc5 28%, #86345e 46%, #b54e83 49%, #713452 68%, #b85187 86%, #f6b2d5 100%);
+    }
+
+    FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                if (heading == "") {
+                    quit();
+                } else {
+                    answer(false);
+                }
+                return accept;
+            }
+            reject
+        }
+
+        Rectangle {
+            x: 6px;
+            y: 6px;
+            width: parent.width - 12px;
+            height: parent.height - 12px;
+            border-radius: 9px;
+            border-width: 1px;
+            border-color: #d9acc7;
+            background: @linear-gradient(145deg, #fff9fd 0%, #fbeaf5 44%, #fff5fc 47%, #f8d9ed 76%, #fff5fb 100%);
+
+            VerticalLayout {
+                visible: heading == "";
+                padding: 14px;
+                spacing: 8px;
+                Text {
+                    text: notice;
+                    wrap: word-wrap;
+                    color: #351329;
+                }
+
+                Rectangle { }
+
+                DoroButton {
+                    text: "Export portable preferences…";
+                    enabled: !busy && heading == "";
+                    clicked => {
+                        export();
+                    }
+                }
+
+                DoroButton {
+                    text: "Preview and import…";
+                    enabled: !busy && heading == "";
+                    clicked => {
+                        import();
+                    }
+                }
+
+                DoroButton {
+                    text: "Restore last import";
+                    enabled: !busy && heading == "";
+                    clicked => {
+                        restore();
+                    }
+                }
+
+                DoroButton {
+                    text: "Close";
+                    enabled: heading == "";
+                    clicked => {
+                        quit();
+                    }
+                }
+            }
+
+            VerticalLayout {
+                visible: heading != "";
+                padding: 14px;
+                spacing: 8px;
+                Text {
+                    text: heading;
+                    font-weight: 700;
+                    color: #351329;
+                    wrap: word-wrap;
+                }
+
+                ScrollView {
+                    content-width: self.visible-width;
+                    content-height: message.preferred-height;
+                    message := Text {
+                        width: parent.visible-width;
+                        text: body;
+                        wrap: word-wrap;
+                        color: #351329;
+                        accessible-role: text;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Rectangle { }
+
+                    if accept-label != "": DoroButton {
+                        width: 110px;
+                        text: accept-label;
+                        clicked => {
+                            answer(true);
+                        }
+                    }
+                    dismiss := DoroButton {
+                        width: 110px;
+                        text: accept-label == "" ? "OK" : "Cancel";
+                        enabled: heading != "";
+                        clicked => {
+                            answer(false);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
