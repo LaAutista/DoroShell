@@ -14,13 +14,7 @@ Run this from your normal user account on an Arch-based LXQt/X11 desktop. DoroSh
 bash -c 'f=$(mktemp) || exit 1; trap '\''rm -f -- "$f"'\'' EXIT; curl -fsSL https://raw.githubusercontent.com/LaAutista/DoroShell/main/bootstrap.sh -o "$f" && bash "$f" --apply'
 ```
 
-Upgrading from 0.3.0-rc.2 or older: run this same command once. That first upgrade adds Rust and Xfwm4; afterwards the installed updater handles updates.
-
-On a computer with an existing native installation, run:
-
-```sh
-~/.local/bin/doroshell-update
-```
+To update, run the same command again. It also upgrades 0.3.0-rc.2 and older installations, adding Rust and Xfwm4.
 
 The installation command also recognises an RC2 installation and migrates the launcher files it owns. Saved pins, recent programs and personal settings stay in the account. If migration reports an edited launcher or an unfinished RC2 transaction, it names the conflict. [RC2 migration and undo](native/migration/README.md)
 
@@ -44,7 +38,7 @@ If an installation is interrupted, rerun the installation command with `--recove
 ~/.local/share/doroshell/native/current/bin/doroshell-maintenance rollback
 ```
 
-To remove the native configuration, run `~/.local/bin/doroshell-remove`. On a migrated account this restores RC2 first. Running the restored removal command then removes RC2. Recovery checks the recorded files and reports conflicting personal edits.
+To remove the native configuration, run `~/.local/share/doroshell/native/current/bin/doroshell-maintenance remove`. On a migrated account this restores RC2 first. Running the restored removal command then removes RC2. Recovery checks the recorded files and reports conflicting personal edits.
 
 ## Building and testing
 

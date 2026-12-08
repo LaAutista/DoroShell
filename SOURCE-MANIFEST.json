@@ -28,8 +28,8 @@
     },
     {
       "path": "README.md",
-      "sha256": "6f25eb6df5e49fcfe7e547213a16cc20d076ad871cebe73bc135fee298a9916d",
-      "size": 4486,
+      "sha256": "a4ad1661e4dc01a96bf23e02bdc46039c4502e462bfee78b0cfbaa84281412b6",
+      "size": 4391,
       "mode": "0o644"
     },
     {
@@ -118,8 +118,8 @@
     },
     {
       "path": "docs/native-rewrite.md",
-      "sha256": "a4ce13809a3b3e7b9fe3e07cf97016567e96cdb69f21221737f6f2a220da6c4b",
-      "size": 7579,
+      "sha256": "ef0f764e887b8b9eb8e71db10cc7d4fd033dfcb33db7c12729bff16ad5ffef8f",
+      "size": 7688,
       "mode": "0o644"
     },
     {

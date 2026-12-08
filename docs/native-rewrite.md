@@ -2,7 +2,7 @@
 
 ## Rust installer and RC2 upgrades
 
-`bootstrap.sh --plan` previews installation. The same command with `--apply` installs or updates from the selected channel. On a native 0.3.0-rc.2 desktop, use the one-click bootstrap for the first Rust update so it can install Cargo, Xfwm4 and xfconf. Subsequent updates can use `~/.local/bin/doroshell-update`. The bootstrap accepts a distribution Rust toolchain or rustup. The `--no-packages` option leaves package installation to the user.
+`bootstrap.sh --plan` previews installation. The same command with `--apply` installs or updates from the selected channel. On a native 0.3.0-rc.2 desktop, use the one-click bootstrap for the first Rust update so it can install Cargo, Xfwm4 and xfconf. Subsequent updates use the same command; `~/.local/bin/doroshell-update` exists only on fresh Rust installations and on migrated accounts whose RC2 installation had it. The bootstrap accepts a distribution Rust toolchain or rustup. The `--no-packages` option leaves package installation to the user.
 
 The Cargo workspace supplies maintenance, core setup, launcher registration, migration, launcher routing, optional modules and panel profile management. The CMake `doroshell-bundle` target builds the patched native dependencies and stages the Rust executables beside them. Updates reuse Cargo dependency builds under `~/.local/share/doroshell/native/cargo-cache`. Each installed revision keeps its own executable copies for rollback. The Rust session setup stages Xfwm4 with compositing off and uses LXQt global shortcuts for Print and Alt+F1. Existing managed Openbox settings carry their rollback records across the upgrade.
 
