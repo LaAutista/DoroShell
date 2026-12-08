@@ -54,7 +54,8 @@ if [ "${CORRUPT:-}" = "$input" ]; then echo corrupt > "$output"; else cp -- "$SO
         );
         script(
             &tools.join("pacman"),
-            "#!/bin/sh\n[ \"$1\" = -T ] || exit 90\nprintf '%s\\n' \"$@\" > \"$HOME/queried\"\n",
+            // Like real pacman -T: print every unsatisfied name and exit 127.
+            "#!/bin/sh\n[ \"$1\" = -T ] || exit 90\nprintf '%s\\n' \"$@\" > \"$HOME/queried\"\nshift\nprintf '%s\\n' \"$@\"\nexit 127\n",
         );
         for name in [
             "bash",

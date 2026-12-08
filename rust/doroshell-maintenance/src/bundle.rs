@@ -149,9 +149,11 @@ pub(crate) fn prerequisites(apply: bool, may_install: bool) -> Result<()> {
         return Err("Install missing prerequisites first".into());
     }
     if !status.success() {
+        // Only what pacman -T reports missing: a name already provided by another
+        // package (zlib by zlib-ng-compat) would conflict if requested by name.
         run(Command::new("sudo")
             .args(["pacman", "-Syu", "--needed"])
-            .args(&required))?;
+            .args(missing.split_whitespace()))?;
     }
     if !toolchain_ready() && rustup {
         run(Command::new("rustup").args([

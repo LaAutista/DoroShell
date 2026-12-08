@@ -19,7 +19,7 @@ c7ad7ad310a0b5c08829a8d49bc980005c3deaec7cfa478ec8893f8b94ab1557  rust/doroshell
 78ef083c9836661233f19e6e5ca91c52cde4c5577f745c72bd4ec0e453093466  rust/doroshell-maintenance/bootstrap/Cargo.lock
 7b83c303d83f3828d5cfdcfd79f97ddb2233900fd337138fd3305b65e3a8c158  rust/doroshell-maintenance/src/main.rs
 6b6aeabd483bea201835c5e2aba197ec742a8a6562e994dcb37c910e9ce5fe7b  rust/doroshell-maintenance/src/io.rs
-f68456c1cfd95015cf9a6113f8bb2e74c441ab6e2d9cd1b1d048a0b06f2221cf  rust/doroshell-maintenance/src/bundle.rs
+d4b2bd168fad29f8b122b07eedac921e1e4e47ce5fbcec871f68cca53510c660  rust/doroshell-maintenance/src/bundle.rs
 4214f3219a93e41768713c525ba84aa1ef80e3ef7a6714f55f9cbfec374eff11  rust/doroshell-maintenance/src/cli.rs
 b4961b8cace516267b9bcad29b6ac17d8c286ecfba73c2457c9c65bb014bdf5e  rust/doroshell-maintenance/src/transaction.rs
 79c0047780f45d5a6912f3edb2f68765dddca2a445b63e9d3d81db42065f31a2  rust/doroshell-check/src/packages.rs
@@ -124,7 +124,10 @@ if ! working_rust; then
         export RUSTUP_TOOLCHAIN=stable
         rustup toolchain install stable --profile minimal
     else
-        sudo pacman -Syu --needed rust "${packages[@]}"
+        # Ask only for what pacman -T reports missing: a name already provided by
+        # another package (zlib by zlib-ng-compat) would otherwise conflict.
+        mapfile -t missing < <(pacman -T rust "${packages[@]}")
+        ((${#missing[@]} == 0)) || sudo pacman -Syu --needed "${missing[@]}"
     fi
     working_rust || { echo 'Cargo or rustc is unavailable after toolchain setup.' >&2; exit 1; }
     set -- "${args[@]}"

@@ -88,8 +88,8 @@
     },
     {
       "path": "bootstrap.sh",
-      "sha256": "66c1c4ac6aa1a3f08e97094423d35460eb98d1bea6c6daad56c40a052b29082f",
-      "size": 8562,
+      "sha256": "083040eaf4e25b70c1559f2dcdf69a5f627aa537016401d5003d185c80641a30",
+      "size": 8806,
       "mode": "0o644"
     },
     {
@@ -808,8 +808,8 @@
     },
     {
       "path": "rust/doroshell-maintenance/src/bundle.rs",
-      "sha256": "f68456c1cfd95015cf9a6113f8bb2e74c441ab6e2d9cd1b1d048a0b06f2221cf",
-      "size": 8802,
+      "sha256": "d4b2bd168fad29f8b122b07eedac921e1e4e47ce5fbcec871f68cca53510c660",
+      "size": 8983,
       "mode": "0o644"
     },
     {
@@ -838,8 +838,8 @@
     },
     {
       "path": "rust/doroshell-maintenance/tests/bootstrap.rs",
-      "sha256": "b6d1c777c931b665a7288810122dde80b76bd97e5665675200f8474bf50f9320",
-      "size": 5893,
+      "sha256": "7f1b56e917775bc850cc2afa5970da8fcf866767f223cf53931260d5d341f376",
+      "size": 6012,
       "mode": "0o644"
     },
     {
