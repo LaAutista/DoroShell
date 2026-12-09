@@ -10,13 +10,6 @@
       "license": "Fan art, non-commercial use, shipped by owner decision (2026-12-07); not covered by the source-code GPL grant"
     },
     {
-      "path": "assets/doro/portrait.png",
-      "sha256": "79735954e5a60eaae0fb786219ffa91e12a15bbcbc28bf40288b9a899ce6e60e",
-      "size": 1430973,
-      "provenance": "Existing Doro portrait variant; original artist/permission not independently verified.",
-      "license": "Fan art, non-commercial use, shipped by owner decision (2026-12-07); not covered by the source-code GPL grant"
-    },
-    {
       "path": "assets/cursors/spin-doro.gif",
       "sha256": "c232566e9941fde6594e46bdd27bcbc049e4f32784f9d49fd8571c9f0c560874",
       "size": 713423,

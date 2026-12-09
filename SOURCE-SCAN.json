@@ -12,7 +12,6 @@
     "assets/catalog.json",
     "assets/cursors/spin-doro-transparent.apng",
     "assets/cursors/spin-doro.gif",
-    "assets/doro/portrait.png",
     "assets/doro/start.png",
     "assets/wallpapers/heretic-office.png",
     "assets/wallpapers/jeanne.mp4",
@@ -253,8 +252,8 @@
     "wallpaper/dorowallpaper.h",
     "wallpaper/dorowallpapercontrols.h"
   ],
-  "file_count": 252,
-  "source_payload_count": 250,
+  "file_count": 251,
+  "source_payload_count": 249,
   "checks": [
     "Tracked regular UTF-8 source and explicitly hash-catalogued artwork; no executable binaries or symlinks",
     "Payload hashes and complete file inventory checked",

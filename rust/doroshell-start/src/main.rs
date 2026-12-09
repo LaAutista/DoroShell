@@ -447,7 +447,7 @@ impl App {
         let found = [custom.clone(), Some(framed.clone()), Some(data.join("start-icon.png"))].into_iter().flatten().filter(|path| path.is_file()).find_map(|path| Some((slint::Image::load_from_path(&path).ok()?, path)));
         self.ui.set_clip_side(0);
         self.ui.set_portrait_framed(false);
-        // Without a personal picture the menu shows the Doro portrait built into the program.
+        // Without a personal picture the menu shows the Doro Start graphic built into the program.
         let Some((image, path)) = found else { return self.ui.set_portrait(self.ui.get_default_portrait()) };
         if let (true, Some(crop)) = (Some(&path) == custom.as_ref(), prefs.get("portraitCrop").filter(|c| c.is_object())) {
             let part = |key: &str, default: f64| crop.get(key).and_then(Value::as_f64).unwrap_or(default);
