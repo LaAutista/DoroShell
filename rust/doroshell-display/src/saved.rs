@@ -135,20 +135,49 @@ pub fn with_environment(text: &str, percent: i64) -> String {
 
 /// Set or replace Xft.dpi in the X server's resource database (what `xrdb -merge` would do).
 pub fn set_xft_dpi(dpi: i64) -> Result<(), String> {
+    update_xft_dpi(dpi, false).map(drop)
+}
+
+/// Set Xft.dpi only when the resource database has none; an existing value, the user's own, stays.
+/// Returns whether it was set. Without any Xft.dpi, winit windows (Start, Settings, Wi-Fi) guess a
+/// scale from the monitor's physical size instead: about 192% on a 2560x1600 laptop panel, while Qt
+/// and GTK keep 96 dpi.
+pub fn default_xft_dpi(dpi: i64) -> Result<bool, String> {
+    update_xft_dpi(dpi, true)
+}
+
+fn update_xft_dpi(dpi: i64, keep_existing: bool) -> Result<bool, String> {
     use x11rb::connection::Connection;
     use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, PropMode};
     use x11rb::wrapper::ConnectionExt as _;
     let fail = |error: &dyn std::fmt::Display| format!("Cannot update X resources: {error}");
     let (connection, screen) = x11rb::connect(None).map_err(|e| fail(&e))?;
     let root = connection.setup().roots[screen].root;
+    // Read and write without another client editing the database in between; closing the
+    // connection on any early return releases the grab.
+    connection.grab_server().map_err(|e| fail(&e))?;
     let reply = connection.get_property(false, root, AtomEnum::RESOURCE_MANAGER, AtomEnum::STRING, 0, u32::MAX / 4).map_err(|e| fail(&e))?.reply().map_err(|e| fail(&e))?;
     let old = String::from_utf8_lossy(&reply.value).into_owned();
-    let mut resources: String = old.lines().filter(|line| !line.trim_start().starts_with("Xft.dpi:")).map(|line| format!("{line}\n")).collect();
-    resources += &format!("Xft.dpi:\t{dpi}\n");
-    connection.change_property8(PropMode::REPLACE, root, AtomEnum::RESOURCE_MANAGER, AtomEnum::STRING, resources.as_bytes()).map_err(|e| fail(&e))?;
+    let changed = !(keep_existing && has_xft_dpi(&old));
+    if changed {
+        connection.change_property8(PropMode::REPLACE, root, AtomEnum::RESOURCE_MANAGER, AtomEnum::STRING, with_xft_dpi(&old, dpi).as_bytes()).map_err(|e| fail(&e))?;
+    }
+    connection.ungrab_server().map_err(|e| fail(&e))?;
     // Wait for the server to answer, so a program started right after this one already sees the value.
     let answered = connection.get_input_focus().map_err(|e| fail(&e))?.reply();
-    answered.map(drop).map_err(|e| fail(&e))
+    answered.map(|_| changed).map_err(|e| fail(&e))
+}
+
+/// Whether resource text already holds an Xft.dpi line.
+fn has_xft_dpi(resources: &str) -> bool {
+    resources.lines().any(|line| line.trim_start().starts_with("Xft.dpi:"))
+}
+
+/// Resource text with its Xft.dpi lines replaced by one for this dpi.
+fn with_xft_dpi(resources: &str, dpi: i64) -> String {
+    let mut out: String = resources.lines().filter(|line| !line.trim_start().starts_with("Xft.dpi:")).map(|line| format!("{line}\n")).collect();
+    out += &format!("Xft.dpi:\t{dpi}\n");
+    out
 }
 
 /// Save a UI scale: next-login environment, the saved choice, and the live X resource.
@@ -254,6 +283,15 @@ pub fn scale_title_font(percent: i64) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn xft_dpi_lines_are_found_and_replaced_once() {
+        assert!(!super::has_xft_dpi(""));
+        assert!(!super::has_xft_dpi("Xcursor.theme:\tDoroShell\n"));
+        assert!(super::has_xft_dpi("Xcursor.theme:\tDoroShell\nXft.dpi:\t120\n"));
+        assert_eq!(super::with_xft_dpi("", 96), "Xft.dpi:\t96\n");
+        assert_eq!(super::with_xft_dpi("Xft.dpi:\t120\nXcursor.size:\t24\nXft.dpi: 144\n", 96), "Xcursor.size:\t24\nXft.dpi:\t96\n");
+    }
+
     use super::*;
 
     #[test]

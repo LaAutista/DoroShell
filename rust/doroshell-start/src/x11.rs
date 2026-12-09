@@ -22,23 +22,53 @@ fn cardinals(connection: &RustConnection, window: Window, property: u32, kind: i
 pub struct Screen {
     pub work: (i32, i32, i32, i32),
     pub monitor: (i32, i32, i32, i32),
-    /// The scale winit gives a new window: WINIT_X11_SCALE_FACTOR, else Xft.dpi / 96.
+    /// The scale winit gives a new window: WINIT_X11_SCALE_FACTOR, else Xft.dpi / 96, else its
+    /// guess from the monitor's physical size.
     pub scale: f32,
 }
 
-/// The scale a winit window started now would get.
-pub fn ui_scale() -> f32 {
-    x11rb::connect(None).map_or(1.0, |(connection, number)| scale(&connection, connection.setup().roots[number].root))
+type Monitor = x11rb::protocol::randr::MonitorInfo;
+
+fn monitors(connection: &RustConnection, root: Window) -> Vec<Monitor> {
+    connection.randr_get_monitors(root, true).ok().and_then(|cookie| cookie.reply().ok()).map(|reply| reply.monitors).unwrap_or_default()
 }
 
-fn scale(connection: &RustConnection, root: Window) -> f32 {
-    let numeric = std::env::var("WINIT_X11_SCALE_FACTOR").ok().and_then(|v| v.parse::<f32>().ok()).filter(|s| s.is_finite() && *s > 0.0);
+/// The scale a winit window started now would get, on the primary monitor.
+pub fn ui_scale() -> f32 {
+    x11rb::connect(None).map_or(1.0, |(connection, number)| {
+        let root = connection.setup().roots[number].root;
+        let all = monitors(&connection, root);
+        scale(&connection, root, all.iter().find(|m| m.primary).or(all.first()))
+    })
+}
+
+/// What winit 0.30 does, in its order: WINIT_X11_SCALE_FACTOR (a number, or "randr" for the
+/// physical guess), then Xft.dpi / 96, then the physical guess. Assuming 1.0 without Xft.dpi made
+/// the menu miss that it was drawn at 192% on a small 2560x1600 laptop panel.
+fn scale(connection: &RustConnection, root: Window, monitor: Option<&Monitor>) -> f32 {
+    let physical = || monitor.map_or(1.0, |m| physical_scale(m.width.into(), m.height.into(), m.width_in_millimeters, m.height_in_millimeters));
+    let variable = std::env::var("WINIT_X11_SCALE_FACTOR").unwrap_or_default();
+    if variable.eq_ignore_ascii_case("randr") {
+        return physical();
+    }
+    let numeric = variable.parse::<f32>().ok().filter(|s| s.is_finite() && *s > 0.0);
     let xft = || {
         let reply = connection.get_property(false, root, AtomEnum::RESOURCE_MANAGER, AtomEnum::STRING, 0, u32::MAX / 4).ok()?.reply().ok()?;
         let dpi = String::from_utf8_lossy(&reply.value).lines().find_map(|line| line.strip_prefix("Xft.dpi:")?.trim().parse::<f32>().ok())?;
         Some(dpi / 96.0).filter(|s| *s > 0.0)
     };
-    numeric.or_else(xft).unwrap_or(1.0)
+    numeric.or_else(xft).unwrap_or_else(physical)
+}
+
+/// winit 0.30's calc_dpi_factor: pixels per millimetre against 96 dpi, in steps of 1/12, at least 1.
+/// A monitor that reports no size, or an absurd result, gives 1.
+fn physical_scale(width: u32, height: u32, width_mm: u32, height_mm: u32) -> f32 {
+    if width_mm == 0 || height_mm == 0 {
+        return 1.0;
+    }
+    let ppmm = ((f64::from(width) * f64::from(height)) / (f64::from(width_mm) * f64::from(height_mm))).sqrt();
+    let factor = ((ppmm * (12.0 * 25.4 / 96.0)).round() / 12.0).max(1.0);
+    if factor <= 20.0 { factor as f32 } else { 1.0 }
 }
 
 pub fn screen() -> Option<Screen> {
@@ -47,16 +77,17 @@ pub fn screen() -> Option<Screen> {
     let area = cardinals(&connection, root.root, atom(&connection, "_NET_WORKAREA"), AtomEnum::CARDINAL, 4).filter(|a| a.len() == 4);
     let mut monitor = (0, 0, i32::from(root.width_in_pixels), i32::from(root.height_in_pixels));
     let pointer = connection.query_pointer(root.root).ok()?.reply().ok()?;
-    let monitors = connection.randr_get_monitors(root.root, true).ok().and_then(|cookie| cookie.reply().ok()).map(|reply| reply.monitors).unwrap_or_default();
-    let inside = |m: &&x11rb::protocol::randr::MonitorInfo| (m.x..m.x + m.width as i16).contains(&pointer.root_x) && (m.y..m.y + m.height as i16).contains(&pointer.root_y);
-    if let Some(m) = monitors.iter().find(inside) {
+    let monitors = monitors(&connection, root.root);
+    let inside = |m: &&Monitor| (m.x..m.x + m.width as i16).contains(&pointer.root_x) && (m.y..m.y + m.height as i16).contains(&pointer.root_y);
+    let under = monitors.iter().find(inside);
+    if let Some(m) = under {
         monitor = (m.x.into(), m.y.into(), m.width.into(), m.height.into());
     }
     // Without a window manager there is no work area: the whole monitor is free.
     let area = area.map_or(monitor, |a| (a[0] as i32, a[1] as i32, a[2] as i32, a[3] as i32));
     let (x, y) = (area.0.max(monitor.0), area.1.max(monitor.1));
     let (right, bottom) = ((area.0 + area.2).min(monitor.0 + monitor.2), (area.1 + area.3).min(monitor.1 + monitor.3));
-    Some(Screen { work: (x, y, right - x, bottom - y), monitor, scale: scale(&connection, root.root) })
+    Some(Screen { work: (x, y, right - x, bottom - y), monitor, scale: scale(&connection, root.root, under) })
 }
 
 /// Rows of a rounded rectangle, as the Shape extension wants them.
@@ -239,6 +270,16 @@ impl Drop for Drag {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn physical_scale_matches_winit() {
+        // A 16-inch 2560x1600 laptop panel: winit drew Start 973 px wide instead of 508 (23/12).
+        assert_eq!(super::physical_scale(2560, 1600, 340, 220), 23.0 / 12.0);
+        // A living-room TV reports large millimetres and stays at 1.
+        assert_eq!(super::physical_scale(3840, 2160, 1600, 900), 1.0);
+        assert_eq!(super::physical_scale(1920, 1080, 0, 0), 1.0);
+        assert_eq!(super::physical_scale(2560, 1440, 1, 1), 1.0);
+    }
+
     #[test]
     fn rounded_shape_covers_the_rectangle_and_trims_corners() {
         let rows = super::rounded(2.0, 58.0, 504.0, 574.0, 15.0);

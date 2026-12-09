@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Start, Settings and the other DoroShell windows open at 100% on a new installation. Before, on a laptop with a small, sharp screen they guessed their size from the screen's physical size and could open at almost double size (192% on a 16-inch 2560x1600 panel) until a scale was saved. Your own Xft.dpi setting is still kept, and a scale saved in DoroShell still takes priority.
+
 Editing a saved network preserves its DNS-over-TLS names and routing settings. You can undo an IPv4 or IPv6 checkbox change before pressing OK, and disabling one Wi-Fi adapter leaves the other adapters connected. The Center reports which priority changes were saved if authorization fails.
 
 When an existing DoroShell theme first gains application appearance support, the next LXQt login applies the saved Dark or Light choice. Later logins and updates preserve personal GTK changes.
