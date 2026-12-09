@@ -275,6 +275,25 @@ fn public_cli_install_update_recover_rollback_and_remove() {
 }
 
 #[test]
+fn rolling_back_to_an_older_setup_releases_its_pending_appearance_job_first() {
+    let h = Harness::new();
+    h.ok(&["bootstrap", "--apply", "--no-packages"]);
+    let first = h.selection();
+    let plan = h.repo.join("CMakeLists.txt");
+    let mut config = fs::read_to_string(&plan).unwrap();
+    config.push_str("\nfile(WRITE \"${bin}/../.doroshell-appearance-upgrade-v1\" \"1\\n\")\n");
+    fs::write(plan, config).unwrap();
+    h.commit("appearance-aware release");
+    h.ok(&["update", "--no-packages"]);
+    let calls = fs::read_to_string(h.h.join("calls")).unwrap();
+    assert!(!calls.contains("--release-appearance"));
+    h.ok(&["rollback"]);
+    assert_eq!(h.selection(), first);
+    let calls = fs::read_to_string(h.h.join("calls")).unwrap();
+    assert_eq!(calls.matches("--release-appearance").count(), 1, "{calls}");
+}
+
+#[test]
 fn pending_first_install_retries_without_switching_twice_and_preserves_modified_source() {
     let h = Harness::new();
     fs::write(h.h.join("fail-apply"), "").unwrap();

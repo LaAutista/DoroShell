@@ -70,7 +70,6 @@ pub const ALL: &[(&str, Group)] = &[
     ("libnm", Network),
     ("libnma", Network),
     ("gtk3", Network),
-    ("nm-connection-editor", Network),
     ("network-manager-applet", Network),
     ("dnsmasq", Network),
     ("nftables", Network),

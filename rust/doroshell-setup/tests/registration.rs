@@ -28,7 +28,7 @@ impl Sandbox {
     fn new() -> Self {
         let temp = TempDir::new().unwrap();
         let home = temp.path().join("home");
-        let bin = temp.path().join("café, 東京; $native %").join("bin");
+        let bin = temp.path().join("café's, 東京; $native %").join("bin");
         fs::create_dir_all(&home).unwrap();
         fs::create_dir_all(&bin).unwrap();
         fs::hard_link(
@@ -653,6 +653,155 @@ fn xfwm4_launcher_runs_one_real_command_and_upgrades_previous_receipt() {
     assert_eq!(fs::read(log).unwrap(), b"--compositor=off\n");
     t.call(&["--scope", "wm", "--undo"], true);
     assert!(!t.file(WM).exists() && !t.file(LAUNCHER).exists());
+}
+
+#[test]
+fn managed_pre_dpi_launcher_upgrades_and_undo_restores_the_original_session() {
+    let t = Sandbox::new();
+    let original = present(
+        b"[General]\nwindow_manager=mywm\n[Environment]\nKEEP=one\n",
+        0o640,
+    );
+    write(&t.file(WM), &original).unwrap();
+    t.call(&["--scope", "wm", "--apply"], true);
+    let old = present(b"#!/bin/sh\nexec xfwm4 --compositor=off\n", 0o755);
+    let mut receipt = t.get("wm");
+    receipt["files"][LAUNCHER]["after"] = old.clone();
+    put(
+        &t.receipt("wm"),
+        &serde_json::to_vec(&receipt).unwrap(),
+        0o600,
+    );
+    put(&t.file(LAUNCHER), b"# personal launcher\n", 0o755);
+    t.call(&["--scope", "wm", "--apply"], false);
+    assert_eq!(t.contents(LAUNCHER), "# personal launcher\n");
+    write(&t.file(LAUNCHER), &old).unwrap();
+
+    t.call(&["--scope", "wm", "--apply"], true);
+    let upgraded = t.get("wm");
+    assert_eq!(upgraded["files"][LAUNCHER]["previous"], old);
+    assert_eq!(
+        upgraded["files"][LAUNCHER]["after"],
+        read(&t.file(LAUNCHER)).unwrap()
+    );
+    assert!(t.contents(LAUNCHER).contains("restore-dpi"));
+    t.call(&["--scope", "wm", "--apply"], true);
+    assert_eq!(t.get("wm"), upgraded);
+    t.call(&["--scope", "wm", "--undo"], true);
+    assert_eq!(read(&t.file(WM)).unwrap(), original);
+    assert!(!t.file(LAUNCHER).exists());
+}
+
+#[test]
+fn xfwm4_starts_after_the_dpi_attempt_even_if_the_helper_fails_or_hangs() {
+    let t = Sandbox::new();
+    t.call(&["--scope", "wm", "--apply"], true);
+    let helper = t.bin.join("doroshell-display");
+    put(
+        &t.bin.join("xfwm4"),
+        b"#!/bin/sh\nprintf '%s\\n' \"$@\" >>\"$HOME/order\"\n",
+        0o755,
+    );
+    for action in [
+        Some("exit 0"),
+        Some("exit 1"),
+        Some("trap '' TERM; exec /usr/bin/sleep 20"),
+        None,
+    ] {
+        if let Some(action) = action {
+            put(
+                &helper,
+                format!("#!/bin/sh\nprintf '%s\\n' \"$@\" >>\"$HOME/order\"\n{action}\n")
+                    .as_bytes(),
+                0o755,
+            );
+        } else {
+            fs::remove_file(&helper).unwrap();
+        }
+        let run = Command::new("/usr/bin/timeout")
+            .arg("7")
+            .arg(t.file(LAUNCHER))
+            .env_clear()
+            .env("HOME", &t.home)
+            .env("PATH", &t.bin)
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{action:?}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let order = if action.is_some() {
+            "restore-dpi\n--compositor=off\n"
+        } else {
+            "--compositor=off\n"
+        };
+        assert_eq!(t.contents("order"), order);
+        fs::remove_file(t.file("order")).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "uses a private Xvfb, D-Bus, xprop and DOROSHELL_TEST_DISPLAY pointing at the built helper"]
+fn window_manager_reads_the_saved_dpi_at_startup() {
+    let t = Sandbox::new();
+    let display = std::env::var_os("DOROSHELL_TEST_DISPLAY").expect("Set DOROSHELL_TEST_DISPLAY");
+    fs::copy(display, t.bin.join("doroshell-display")).unwrap();
+    t.call(&["--scope", "wm", "--apply"], true);
+    // Observe what the WM inherits at exec, before any LXQt autostart can repair it.
+    put(
+        &t.bin.join("xfwm4"),
+        b"#!/bin/sh\nexec xprop -root -notype RESOURCE_MANAGER\n",
+        0o755,
+    );
+    fs::create_dir_all(t.file(".config/doroshell")).unwrap();
+    let mut probe = Command::new("xvfb-run");
+    probe
+        .args([
+            "-a",
+            "-s",
+            "-noreset -nolisten tcp -extension GLX -screen 0 640x480x24",
+            "dbus-run-session",
+            "--",
+            "sh",
+            "-eu",
+            "-c",
+            r#"
+            for scale in 100 125 150 175 200; do
+                printf '{"scale":%s}\n' "$scale" > "$HOME/.config/doroshell/display.json"
+                xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER 'Xcursor.size: 30'
+                "$1"
+            done"#,
+            "probe",
+        ])
+        .arg(t.file(LAUNCHER))
+        .env_clear()
+        .env("HOME", &t.home)
+        .env("TMPDIR", t._tmp.path())
+        .env(
+            "PATH",
+            std::env::join_paths([t.bin.as_path(), Path::new("/usr/bin")]).unwrap(),
+        )
+        .env("LIBGL_ALWAYS_SOFTWARE", "1");
+    let mesa = Path::new("/usr/share/glvnd/egl_vendor.d/50_mesa.json");
+    if mesa.is_file() {
+        probe.env("__EGL_VENDOR_LIBRARY_FILENAMES", mesa);
+    }
+    let out = probe.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let probe = String::from_utf8(out.stdout).unwrap();
+    let lines: Vec<_> = probe.lines().collect();
+    assert_eq!(lines.len(), 5, "{probe}");
+    for (line, dpi) in lines.into_iter().zip([96, 120, 144, 168, 192]) {
+        assert!(
+            line.contains("Xcursor.size: 30") && line.contains(&format!(r"Xft.dpi:\t{dpi}\n")),
+            "{line}"
+        );
+    }
 }
 
 #[test]

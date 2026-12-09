@@ -1,0 +1,2172 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Network and Sharing Center and its adapter and protocol dialogs, after the Windows 7 Control
+// Panel, drawn in the DoroShell theme. The window manager draws every title bar.
+import { Theme, Btn, Check, Field } from "common.slint";
+
+// The four parts of a dotted IPv4 field; an IPv6 field keeps its whole text in `a`.
+export struct Quad {
+    a: string,
+    b: string,
+    c: string,
+    d: string,
+}
+
+export struct Pair {
+    key: string,
+    value: string,
+}
+
+export struct ActiveRow {
+    name: string,
+    kind: string,
+    access: string,
+    link: string,
+    wifi: bool,
+}
+
+export struct AdapterRow {
+    name: string,
+    state: string,
+    detail: string,
+    wifi: bool,
+    disabled: bool,
+    has-profile: bool,
+}
+
+export struct SavedRow {
+    name: string,
+    detail: string,
+    auto: bool,
+}
+
+export struct ItemRow {
+    text: string,
+    on: bool,
+}
+
+// Control Panel link in the theme's accent (its text colour on the side pane): underlined while hovered or focused.
+component Link inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> blocked;
+    in property <bool> on-pane;
+    in property <length> size: 13px;
+    callback clicked();
+
+    property <bool> live: enabled && !blocked;
+    forward-focus: scope;
+    min-width: label.preferred-width;
+    height: label.preferred-height + 3px;
+    horizontal-stretch: 0;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => {
+        if (live) {
+            clicked();
+        }
+    }
+    label := Text {
+        x: 0px;
+        y: 0px;
+        text: root.text;
+        color: root.enabled && !root.on-pane ? Theme.link : Theme.ink;
+        opacity: root.enabled ? 1 : 0.6;
+        font-size: root.size;
+    }
+
+    if (touch.has-hover && live) || scope.has-focus: Rectangle {
+        x: 0px;
+        y: label.height;
+        width: label.preferred-width;
+        height: 1px;
+        background: label.color;
+    }
+    scope := FocusScope {
+        enabled: live;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        touch := TouchArea {
+            enabled: live;
+            mouse-cursor: pointer;
+            clicked => {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// A command-bar entry: plain text that lights up under the pointer or the keyboard focus.
+component Command inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> blocked;
+    callback clicked();
+
+    property <bool> live: enabled && !blocked;
+    forward-focus: scope;
+    min-width: label.preferred-width + 16px;
+    height: 26px;
+    horizontal-stretch: 0;
+    border-radius: 3px;
+    border-width: scope.has-focus ? 1px : 0px;
+    border-color: Theme.edge;
+    background: live && (touch.has-hover || scope.has-focus) ? Theme.selection.transparentize(0.4) : transparent;
+    opacity: enabled ? 1 : 0.45;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => {
+        if (live) {
+            clicked();
+        }
+    }
+    label := Text {
+        text: root.text;
+        color: Theme.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    scope := FocusScope {
+        enabled: live;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        touch := TouchArea {
+            enabled: live;
+            clicked => {
+                root.clicked();
+            }
+        }
+    }
+}
+
+component Radio inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> blocked;
+    in property <bool> checked;
+    callback picked();
+
+    property <bool> live: enabled && !blocked;
+    forward-focus: scope;
+    min-width: 24px + label.preferred-width;
+    height: 22px;
+    horizontal-stretch: 0;
+    opacity: enabled ? 1 : 0.5;
+    accessible-role: radio-button;
+    accessible-label: text;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-enabled: enabled;
+    accessible-action-default => {
+        if (live) {
+            picked();
+        }
+    }
+    Rectangle {
+        x: 1px;
+        y: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        border-width: scope.has-focus ? 2px : 1px;
+        border-color: Theme.edge;
+        background: Theme.base;
+        if checked: Rectangle {
+            x: 4px;
+            y: 4px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: Theme.ink;
+        }
+    }
+
+    label := Text {
+        x: 23px;
+        text: root.text;
+        color: Theme.ink;
+        vertical-alignment: center;
+    }
+
+    scope := FocusScope {
+        enabled: live;
+        key-pressed(event) => {
+            if (event.text == " ") {
+                root.picked();
+                return accept;
+            }
+            reject
+        }
+        TouchArea {
+            enabled: live;
+            clicked => {
+                root.picked();
+            }
+        }
+    }
+}
+
+// A framed group whose title sits on the frame; the title may be the radio button that enables it.
+component GroupBox inherits Rectangle {
+    in property <string> title;
+    in property <bool> radio;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <bool> blocked;
+    callback picked();
+
+    Rectangle {
+        y: 10px;
+        height: parent.height - 10px;
+        border-radius: 3px;
+        border-width: 1px;
+        border-color: Theme.rule;
+    }
+
+    VerticalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-bottom: 10px;
+        spacing: 6px;
+        HorizontalLayout {
+            alignment: start;
+            Rectangle {
+                background: Theme.base;
+                HorizontalLayout {
+                    padding-left: 3px;
+                    padding-right: 3px;
+                    if radio: Radio {
+                        text: root.title;
+                        checked: root.checked;
+                        enabled: root.enabled;
+                        blocked: root.blocked;
+                        picked => {
+                            root.picked();
+                        }
+                    }
+                    if !radio: Text {
+                        height: 20px;
+                        text: root.title;
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        @children
+    }
+}
+
+// A dialog page under a single tab, as Windows draws a property sheet.
+component TabPage inherits Rectangle {
+    in property <string> title;
+    Rectangle {
+        y: 26px;
+        height: parent.height - 26px;
+        border-width: 1px;
+        border-color: Theme.rule;
+        background: Theme.base;
+    }
+
+    Rectangle {
+        x: 6px;
+        y: 0px;
+        width: tab.preferred-width + 24px;
+        height: 27px;
+        border-top-left-radius: 3px;
+        border-top-right-radius: 3px;
+        border-width: 1px;
+        border-color: Theme.rule;
+        background: Theme.base;
+        tab := Text {
+            text: root.title;
+            color: Theme.ink;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    Rectangle {
+        x: 7px;
+        y: 25px;
+        width: tab.preferred-width + 22px;
+        height: 3px;
+        background: Theme.base;
+    }
+
+    VerticalLayout {
+        padding-top: 26px;
+        @children
+    }
+}
+
+// An IPv4 address in four dotted parts ("." or three digits move on, Backspace in an empty part
+// moves back), or a plain IPv6 field. `text` reads back "a.b.c.d", or "" while all parts are empty.
+component IpField inherits Rectangle {
+    in property <bool> v6;
+    in property <Quad> initial;
+    in property <bool> enabled: true;
+    in property <string> label;
+    out property <string> text: v6 ? s0.text : (s0.text == "" && s1.text == "" && s2.text == "" && s3.text == "") ? "" : s0.text + "." + s1.text + "." + s2.text + "." + s3.text;
+    callback accepted();
+    public function grab() {
+        s0.focus();
+        s0.select-all();
+    }
+
+    property <bool> focused: s0.has-focus || s1.has-focus || s2.has-focus || s3.has-focus;
+    property <length> cell: (self.width - 8px) / 4;
+    forward-focus: s0;
+    height: 24px;
+    border-width: focused ? 2px : 1px;
+    border-color: focused ? Theme.edge : Theme.rule;
+    background: enabled ? Theme.base : Theme.window;
+    opacity: enabled ? 1 : 0.55;
+    clip: true;
+    keys := FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(event) => {
+            if (!root.v6 && event.text == Key.Backspace) {
+                if (s1.has-focus && s1.text == "") {
+                    s0.focus();
+                    return accept;
+                } else if (s2.has-focus && s2.text == "") {
+                    s1.focus();
+                    return accept;
+                } else if (s3.has-focus && s3.text == "") {
+                    s2.focus();
+                    return accept;
+                }
+            }
+            reject
+        }
+        key-pressed(event) => {
+            if (!root.v6 && event.text == ".") {
+                if (s0.has-focus) {
+                    s1.focus();
+                    s1.select-all();
+                } else if (s1.has-focus) {
+                    s2.focus();
+                    s2.select-all();
+                } else if (s2.has-focus) {
+                    s3.focus();
+                    s3.select-all();
+                }
+                return accept;
+            }
+            reject
+        }
+        s0 := TextInput {
+            x: 4px;
+            width: root.v6 ? root.width - 8px : root.cell;
+            horizontal-alignment: root.v6 ? left : center;
+            vertical-alignment: center;
+            color: Theme.ink;
+            single-line: true;
+            enabled: root.enabled;
+            input-type: root.v6 ? InputType.text : InputType.number;
+            text: root.initial.a;
+            accessible-label: root.label;
+            edited => {
+                if (!root.v6 && self.text.character-count >= 3) {
+                    s1.focus();
+                    s1.select-all();
+                }
+            }
+            accepted => {
+                root.accepted();
+            }
+        }
+
+        s1 := TextInput {
+            x: 4px + root.cell;
+            width: root.cell;
+            visible: !root.v6;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: Theme.ink;
+            single-line: true;
+            enabled: root.enabled && !root.v6;
+            input-type: InputType.number;
+            text: root.initial.b;
+            accessible-label: root.label;
+            edited => {
+                if (self.text.character-count >= 3) {
+                    s2.focus();
+                    s2.select-all();
+                }
+            }
+            accepted => {
+                root.accepted();
+            }
+        }
+
+        s2 := TextInput {
+            x: 4px + 2 * root.cell;
+            width: root.cell;
+            visible: !root.v6;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: Theme.ink;
+            single-line: true;
+            enabled: root.enabled && !root.v6;
+            input-type: InputType.number;
+            text: root.initial.c;
+            accessible-label: root.label;
+            edited => {
+                if (self.text.character-count >= 3) {
+                    s3.focus();
+                    s3.select-all();
+                }
+            }
+            accepted => {
+                root.accepted();
+            }
+        }
+
+        s3 := TextInput {
+            x: 4px + 3 * root.cell;
+            width: root.cell;
+            visible: !root.v6;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: Theme.ink;
+            single-line: true;
+            enabled: root.enabled && !root.v6;
+            input-type: InputType.number;
+            text: root.initial.d;
+            accessible-label: root.label;
+            accepted => {
+                root.accepted();
+            }
+        }
+    }
+
+    for i in (v6 ? 0 : 3): Text {
+        x: 4px + (i + 1) * root.cell - 2px;
+        width: 4px;
+        height: root.height;
+        text: ".";
+        color: Theme.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// OK and Cancel at the bottom right of a dialog.
+component Buttons inherits HorizontalLayout {
+    in property <string> ok-text: "OK";
+    in property <bool> cancel: true;
+    in property <bool> blocked;
+    callback ok();
+    callback dismiss();
+    alignment: end;
+    spacing: 8px;
+    Btn {
+        width: max(80px, self.min-width);
+        text: root.ok-text;
+        primary: true;
+        blocked: root.blocked;
+        clicked => {
+            root.ok();
+        }
+    }
+
+    if cancel: Btn {
+        width: 80px;
+        text: "Cancel";
+        blocked: root.blocked;
+        clicked => {
+            root.dismiss();
+        }
+    }
+}
+
+component Heading inherits HorizontalLayout {
+    in property <string> title;
+    spacing: 10px;
+    Text {
+        text: root.title;
+        color: Theme.ink;
+        font-size: 14px;
+        vertical-alignment: center;
+    }
+
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        Rectangle {
+            height: 1px;
+            background: Theme.rule;
+        }
+    }
+
+    @children
+}
+
+component MapNode inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> note;
+    width: 150px;
+    spacing: 2px;
+    HorizontalLayout {
+        alignment: center;
+        Image {
+            width: 48px;
+            height: 48px;
+            source: root.icon;
+        }
+    }
+
+    Text {
+        text: root.title;
+        color: Theme.ink;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+
+    Text {
+        text: root.note;
+        color: Theme.ink;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+}
+
+component MapLine inherits Rectangle {
+    in property <bool> broken;
+    width: 90px;
+    height: 48px;
+    Rectangle {
+        y: 23px;
+        height: 2px;
+        background: Theme.link;
+        opacity: broken ? 0.45 : 1;
+    }
+
+    if broken: Text {
+        text: "×";
+        color: Theme.error;
+        font-size: 26px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component Task inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> text;
+    in property <bool> blocked;
+    callback clicked();
+    spacing: 12px;
+    VerticalLayout {
+        alignment: start;
+        Image {
+            width: 32px;
+            height: 32px;
+            source: root.icon;
+        }
+    }
+
+    VerticalLayout {
+        spacing: 2px;
+        Link {
+            text: root.title;
+            size: 14px;
+            blocked: root.blocked;
+            clicked => {
+                root.clicked();
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: Theme.ink;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component SharingCenter inherits Window {
+    // "home", "adapters" or "wireless".
+    in-out property <string> page: "home";
+    in property <bool> blocked;
+    in property <image> window-icon;
+    in property <image> computer-icon;
+    in property <image> network-icon;
+    in property <image> internet-icon;
+    in property <image> wired-icon;
+    in property <image> wireless-icon;
+    in property <image> setup-icon;
+    in property <image> troubleshoot-icon;
+    in property <string> host;
+    // The primary connection, "" when there is none.
+    in property <string> network;
+    in property <string> network-kind;
+    in property <bool> local-broken;
+    in property <bool> internet-broken;
+    in property <[ActiveRow]> actives;
+    in property <[AdapterRow]> adapters;
+    in-out property <int> current-adapter: -1;
+    in property <[SavedRow]> saved;
+    in-out property <int> current-saved: -1;
+    in property <string> wifi-name: "Wi-Fi";
+    in property <string> feedback;
+    callback navigated();
+    callback open-chooser();
+    callback add-network();
+    callback troubleshoot();
+    callback active-status(index: int);
+    callback adapter-toggle(index: int);
+    callback adapter-status(index: int);
+    callback adapter-properties(index: int);
+    callback saved-move(index: int, step: int);
+    callback saved-auto(index: int, on: bool);
+    callback saved-remove(index: int);
+    callback saved-properties(index: int);
+    // Asked from the D-Bus thread when NetworkManager reports a change, and when another start
+    // of the program asks for the Center.
+    callback refresh();
+    callback show-center();
+
+    title: page == "adapters" ? "Network Connections" : page == "wireless" ? "Manage Wireless Networks" : "Network and Sharing Center";
+    icon: window-icon;
+    preferred-width: 920px;
+    preferred-height: 620px;
+    min-width: 720px;
+    min-height: 500px;
+    default-font-size: 13px;
+    background: Theme.base;
+    forward-focus: keys;
+
+    property <length> adapter-row: 62px;
+    property <length> saved-row: 48px;
+    property <AdapterRow> adapter: adapters[current-adapter];
+    property <bool> has-adapter: current-adapter >= 0 && current-adapter < adapters.length;
+    property <bool> has-saved: current-saved >= 0 && current-saved < saved.length;
+    function go(target: string) {
+        if (page != target) {
+            page = target;
+            navigated();
+        }
+    }
+
+    keys := FocusScope {
+        enabled: !blocked;
+        key-pressed(event) => {
+            if (event.text == Key.Backspace || (event.modifiers.alt && event.text == Key.LeftArrow)) {
+                go("home");
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            // Address bar: back to the Center, and where this page sits.
+            Rectangle {
+                height: 42px;
+                background: @linear-gradient(180deg, Theme.window 0%, Theme.base 100%);
+                HorizontalLayout {
+                    padding: 7px;
+                    spacing: 8px;
+                    Btn {
+                        width: 34px;
+                        text: "←";
+                        enabled: page != "home";
+                        blocked: root.blocked;
+                        accessible-label: "Back";
+                        clicked => {
+                            go("home");
+                        }
+                    }
+
+                    Rectangle {
+                        border-width: 1px;
+                        border-radius: 3px;
+                        border-color: Theme.rule;
+                        background: Theme.base;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            spacing: 8px;
+                            alignment: start;
+                            VerticalLayout {
+                                alignment: center;
+                                if page == "home": Text {
+                                    text: "Network and Sharing Center";
+                                    color: Theme.ink;
+                                }
+                                if page != "home": Link {
+                                    text: "Network and Sharing Center";
+                                    blocked: root.blocked;
+                                    clicked => {
+                                        go("home");
+                                    }
+                                }
+                            }
+
+                            if page != "home": Text {
+                                text: "›";
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                            }
+                            if page != "home": Text {
+                                text: root.title;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+                // Task pane.
+                Rectangle {
+                    width: 220px;
+                    background: Theme.pane;
+                    VerticalLayout {
+                        padding: 18px;
+                        padding-top: 16px;
+                        spacing: 12px;
+                        alignment: start;
+                        Link {
+                            on-pane: true;
+                            text: "Network and Sharing Center";
+                            enabled: page != "home";
+                            blocked: root.blocked;
+                            clicked => {
+                                go("home");
+                            }
+                        }
+
+                        Link {
+                            on-pane: true;
+                            text: "Manage wireless networks";
+                            blocked: root.blocked;
+                            clicked => {
+                                go("wireless");
+                            }
+                        }
+
+                        Link {
+                            on-pane: true;
+                            text: "Change adapter settings";
+                            blocked: root.blocked;
+                            clicked => {
+                                go("adapters");
+                            }
+                        }
+                    }
+                }
+
+                if page == "home": VerticalLayout {
+                    padding: 20px;
+                    padding-top: 14px;
+                    spacing: 10px;
+                    horizontal-stretch: 1;
+                    Text {
+                        text: "View your basic network information and set up connections";
+                        color: Theme.link;
+                        font-size: 18px;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        alignment: start;
+                        padding-top: 4px;
+                        MapNode {
+                            icon: computer-icon;
+                            title: host;
+                            note: "(This computer)";
+                        }
+
+                        MapLine {
+                            broken: local-broken;
+                        }
+
+                        if network != "": MapNode {
+                            icon: network-icon;
+                            title: network;
+                            note: "(" + network-kind + ")";
+                        }
+                        if network != "": MapLine {
+                            broken: internet-broken;
+                        }
+                        MapNode {
+                            icon: internet-icon;
+                            title: "Internet";
+                            note: "";
+                        }
+                    }
+
+                    Heading {
+                        title: "View your active networks";
+                        Link {
+                            text: "Connect or disconnect";
+                            blocked: root.blocked;
+                            clicked => {
+                                open-chooser();
+                            }
+                        }
+                    }
+
+                    if actives.length == 0: Text {
+                        text: "You are currently not connected to any networks.";
+                        color: Theme.ink;
+                    }
+                    for active[index] in actives: HorizontalLayout {
+                        spacing: 12px;
+                        padding-left: 8px;
+                        Image {
+                            width: 40px;
+                            height: 40px;
+                            source: network-icon;
+                        }
+
+                        VerticalLayout {
+                            width: 190px;
+                            alignment: center;
+                            Text {
+                                text: active.name;
+                                color: Theme.ink;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: active.kind;
+                                color: Theme.ink;
+                                opacity: 0.8;
+                            }
+                        }
+
+                        Rectangle {
+                            width: 1px;
+                            background: Theme.rule;
+                        }
+
+                        GridLayout {
+                            spacing-horizontal: 14px;
+                            spacing-vertical: 4px;
+                            Row {
+                                Text {
+                                    text: "Access type:";
+                                    color: Theme.ink;
+                                }
+
+                                Text {
+                                    text: active.access;
+                                    color: Theme.ink;
+                                }
+                            }
+
+                            Row {
+                                Text {
+                                    text: "Connections:";
+                                    color: Theme.ink;
+                                }
+
+                                Link {
+                                    text: active.link;
+                                    blocked: root.blocked;
+                                    clicked => {
+                                        active-status(index);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Heading {
+                        title: "Change your networking settings";
+                    }
+
+                    VerticalLayout {
+                        padding-left: 8px;
+                        spacing: 12px;
+                        Task {
+                            icon: setup-icon;
+                            title: "Set up a new connection or network";
+                            text: "Manually connect to a wireless network that does not broadcast its name.";
+                            blocked: root.blocked;
+                            clicked => {
+                                add-network();
+                            }
+                        }
+
+                        Task {
+                            icon: wireless-icon;
+                            title: "Connect to a network";
+                            text: "Connect or reconnect to a wireless or wired network.";
+                            blocked: root.blocked;
+                            clicked => {
+                                open-chooser();
+                            }
+                        }
+
+                        Task {
+                            icon: troubleshoot-icon;
+                            title: "Troubleshoot problems";
+                            text: "Check whether this computer can reach the Internet.";
+                            blocked: root.blocked;
+                            clicked => {
+                                troubleshoot();
+                            }
+                        }
+                    }
+
+                    if feedback != "": Text {
+                        text: feedback;
+                        color: Theme.ink;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        vertical-stretch: 1;
+                    }
+                }
+
+                if page == "adapters": VerticalLayout {
+                    horizontal-stretch: 1;
+                    Rectangle {
+                        height: 38px;
+                        background: @linear-gradient(180deg, Theme.window 0%, Theme.base 100%);
+                        HorizontalLayout {
+                            padding: 6px;
+                            spacing: 6px;
+                            alignment: start;
+                            Command {
+                                text: adapter.disabled ? "Enable this network device" : "Disable this network device";
+                                enabled: has-adapter;
+                                blocked: root.blocked;
+                                clicked => {
+                                    adapter-toggle(current-adapter);
+                                }
+                            }
+
+                            Command {
+                                text: "View status of this connection";
+                                enabled: has-adapter;
+                                blocked: root.blocked;
+                                clicked => {
+                                    adapter-status(current-adapter);
+                                }
+                            }
+
+                            Command {
+                                text: "Change settings of this connection";
+                                enabled: has-adapter && adapter.has-profile;
+                                blocked: root.blocked;
+                                clicked => {
+                                    adapter-properties(current-adapter);
+                                }
+                            }
+                        }
+                    }
+
+                    adapter-keys := FocusScope {
+                        vertical-stretch: 1;
+                        enabled: !blocked;
+                        key-pressed(event) => {
+                            if (adapters.length == 0) {
+                                return reject;
+                            }
+                            if (event.text == Key.DownArrow) {
+                                current-adapter = min(adapters.length - 1, current-adapter + 1);
+                            } else if (event.text == Key.UpArrow) {
+                                current-adapter = max(0, current-adapter - 1);
+                            } else if (event.text == Key.Return && has-adapter) {
+                                adapter-status(current-adapter);
+                            } else {
+                                return reject;
+                            }
+                            accept
+                        }
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 4px;
+                            alignment: start;
+                            if adapters.length == 0: Text {
+                                text: "No Ethernet or Wi-Fi adapter detected.";
+                                color: Theme.ink;
+                            }
+                            for row[index] in adapters: Rectangle {
+                                height: adapter-row;
+                                border-radius: 3px;
+                                border-width: index == current-adapter && adapter-keys.has-focus ? 1px : 0px;
+                                border-color: Theme.edge;
+                                background: index == current-adapter ? Theme.selection : row-touch.has-hover ? Theme.window : transparent;
+                                accessible-role: list-item;
+                                accessible-label: row.name + ", " + row.state;
+                                row-touch := TouchArea {
+                                    enabled: !blocked;
+                                    clicked => {
+                                        current-adapter = index;
+                                        adapter-keys.focus();
+                                    }
+                                    double-clicked => {
+                                        adapter-status(index);
+                                    }
+                                }
+                                HorizontalLayout {
+                                    padding: 7px;
+                                    spacing: 10px;
+                                    Image {
+                                        width: 48px;
+                                        source: row.wifi ? wireless-icon : wired-icon;
+                                        opacity: row.disabled ? 0.4 : 1;
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text {
+                                            text: row.name;
+                                            color: Theme.ink;
+                                            font-weight: 700;
+                                        }
+
+                                        Text {
+                                            text: row.state;
+                                            color: Theme.ink;
+                                        }
+
+                                        Text {
+                                            text: row.detail;
+                                            color: Theme.ink;
+                                            opacity: 0.7;
+                                        }
+                                    }
+                                }
+                            }
+                            if feedback != "": Text {
+                                text: feedback;
+                                color: Theme.ink;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+
+                if page == "wireless": VerticalLayout {
+                    horizontal-stretch: 1;
+                    VerticalLayout {
+                        padding: 16px;
+                        padding-top: 14px;
+                        spacing: 6px;
+                        Text {
+                            text: "Manage wireless networks that use (" + wifi-name + ")";
+                            color: Theme.link;
+                            font-size: 18px;
+                        }
+
+                        Text {
+                            text: "NetworkManager tries to connect to these networks in the order listed below.";
+                            color: Theme.ink;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 38px;
+                        background: @linear-gradient(180deg, Theme.window 0%, Theme.base 100%);
+                        HorizontalLayout {
+                            padding: 6px;
+                            spacing: 6px;
+                            Command {
+                                text: "Add";
+                                blocked: root.blocked;
+                                clicked => {
+                                    add-network();
+                                }
+                            }
+
+                            Command {
+                                text: "Remove";
+                                enabled: has-saved;
+                                blocked: root.blocked;
+                                clicked => {
+                                    saved-remove(current-saved);
+                                }
+                            }
+
+                            Command {
+                                text: "Move up";
+                                enabled: has-saved && current-saved > 0;
+                                blocked: root.blocked;
+                                clicked => {
+                                    saved-move(current-saved, -1);
+                                }
+                            }
+
+                            Command {
+                                text: "Move down";
+                                enabled: has-saved && current-saved < saved.length - 1;
+                                blocked: root.blocked;
+                                clicked => {
+                                    saved-move(current-saved, 1);
+                                }
+                            }
+
+                            Command {
+                                text: "Properties";
+                                enabled: has-saved;
+                                blocked: root.blocked;
+                                clicked => {
+                                    saved-properties(current-saved);
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                            }
+
+                            VerticalLayout {
+                                alignment: center;
+                                Check {
+                                    text: "Connect automatically";
+                                    enabled: has-saved;
+                                    blocked: root.blocked;
+                                    checked: has-saved && saved[current-saved].auto;
+                                    toggled(on) => {
+                                        saved-auto(current-saved, on);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    saved-keys := FocusScope {
+                        vertical-stretch: 1;
+                        enabled: !blocked;
+                        key-pressed(event) => {
+                            if (saved.length == 0) {
+                                return reject;
+                            }
+                            if (event.text == Key.DownArrow) {
+                                current-saved = min(saved.length - 1, current-saved + 1);
+                            } else if (event.text == Key.UpArrow) {
+                                current-saved = max(0, current-saved - 1);
+                            } else if (event.text == Key.Return && has-saved) {
+                                saved-properties(current-saved);
+                            } else if (event.text == Key.Delete && has-saved) {
+                                saved-remove(current-saved);
+                            } else {
+                                return reject;
+                            }
+                            accept
+                        }
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 4px;
+                            alignment: start;
+                            Text {
+                                text: "Networks you can view, modify, and reorder (" + saved.length + ")";
+                                color: Theme.ink;
+                            }
+
+                            for row[index] in saved: Rectangle {
+                                height: saved-row;
+                                border-radius: 3px;
+                                border-width: index == current-saved && saved-keys.has-focus ? 1px : 0px;
+                                border-color: Theme.edge;
+                                background: index == current-saved ? Theme.selection : saved-touch.has-hover ? Theme.window : transparent;
+                                accessible-role: list-item;
+                                accessible-label: row.name + ", " + row.detail;
+                                saved-touch := TouchArea {
+                                    enabled: !blocked;
+                                    clicked => {
+                                        current-saved = index;
+                                        saved-keys.focus();
+                                    }
+                                    double-clicked => {
+                                        saved-properties(index);
+                                    }
+                                }
+                                HorizontalLayout {
+                                    padding: 6px;
+                                    spacing: 10px;
+                                    Image {
+                                        width: 34px;
+                                        source: wireless-icon;
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text {
+                                            text: row.name;
+                                            color: Theme.ink;
+                                            font-weight: 700;
+                                        }
+
+                                        Text {
+                                            text: row.detail;
+                                            color: Theme.ink;
+                                            opacity: 0.8;
+                                        }
+                                    }
+                                }
+                            }
+                            if feedback != "": Text {
+                                text: feedback;
+                                color: Theme.ink;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// "Wi-Fi Properties": the adapter and the protocols its connection profile uses.
+export component AdapterProperties inherits Window {
+    in property <string> caption;
+    in property <image> window-icon;
+    in property <image> device-icon;
+    in property <string> device;
+    in property <string> profile;
+    in property <[ItemRow]> items;
+    in-out property <int> current-item: 0;
+    in property <string> error;
+    in property <bool> blocked;
+    callback toggle-item(index: int, on: bool);
+    callback item-properties(index: int);
+    callback ok();
+    callback cancel();
+
+    title: caption;
+    icon: window-icon;
+    width: 420px;
+    default-font-size: 13px;
+    background: Theme.window;
+    forward-focus: item-keys;
+
+    keys := FocusScope {
+        enabled: !blocked;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                cancel();
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                ok();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 10px;
+            TabPage {
+                title: "Networking";
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 7px;
+                    Text {
+                        text: "Connect using:";
+                        color: Theme.ink;
+                    }
+
+                    Rectangle {
+                        height: 34px;
+                        border-width: 1px;
+                        border-color: Theme.rule;
+                        HorizontalLayout {
+                            padding: 6px;
+                            spacing: 8px;
+                            Image {
+                                width: 22px;
+                                source: device-icon;
+                            }
+
+                            Text {
+                                text: device;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: profile;
+                        color: Theme.ink;
+                        opacity: 0.8;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: "This connection uses the following items:";
+                        color: Theme.ink;
+                    }
+
+                    item-keys := FocusScope {
+                        height: 56px;
+                        enabled: !blocked;
+                        key-pressed(event) => {
+                            if (event.text == Key.DownArrow) {
+                                current-item = min(items.length - 1, current-item + 1);
+                            } else if (event.text == Key.UpArrow) {
+                                current-item = max(0, current-item - 1);
+                            } else if (event.text == " " && current-item >= 0) {
+                                toggle-item(current-item, !items[current-item].on);
+                            } else {
+                                return reject;
+                            }
+                            accept
+                        }
+                        Rectangle {
+                            border-width: item-keys.has-focus ? 2px : 1px;
+                            border-color: item-keys.has-focus ? Theme.edge : Theme.rule;
+                            background: Theme.base;
+                        }
+
+                        for item[index] in items: Rectangle {
+                            x: 2px;
+                            y: 3px + index * 25px;
+                            width: parent.width - 4px;
+                            height: 25px;
+                            background: index == current-item ? Theme.selection : transparent;
+                            accessible-role: checkbox;
+                            accessible-label: item.text;
+                            accessible-checkable: true;
+                            accessible-checked: item.on;
+                            TouchArea {
+                                enabled: !blocked;
+                                clicked => {
+                                    current-item = index;
+                                    item-keys.focus();
+                                }
+                                double-clicked => {
+                                    if (item.on) {
+                                        item-properties(index);
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                x: 6px;
+                                y: 4px;
+                                width: 16px;
+                                height: 16px;
+                                border-radius: 3px;
+                                border-width: 1px;
+                                border-color: Theme.edge;
+                                background: Theme.base;
+                                if item.on: Path {
+                                    x: 3px;
+                                    y: 3px;
+                                    width: 10px;
+                                    height: 10px;
+                                    viewbox-width: 10;
+                                    viewbox-height: 10;
+                                    commands: "M 1 5 L 4 8 L 9 2";
+                                    stroke: Theme.ink;
+                                    stroke-width: 2px;
+                                }
+                                TouchArea {
+                                    enabled: !blocked;
+                                    clicked => {
+                                        current-item = index;
+                                        item-keys.focus();
+                                        toggle-item(index, !item.on);
+                                    }
+                                }
+                            }
+
+                            Text {
+                                x: 30px;
+                                text: item.text;
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: end;
+                        Btn {
+                            width: 100px;
+                            text: "Properties";
+                            enabled: items[current-item].on;
+                            blocked: root.blocked;
+                            clicked => {
+                                item-properties(current-item);
+                            }
+                        }
+                    }
+
+                    GroupBox {
+                        title: "Description";
+                        Text {
+                            text: current-item == 0 ? "Transmission Control Protocol/Internet Protocol. The default wide area network protocol that provides communication across diverse interconnected networks." : "TCP/IP version 6. The latest version of the internet protocol that provides communication across diverse interconnected networks.";
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            if error != "": Text {
+                text: error;
+                color: Theme.error;
+                wrap: word-wrap;
+            }
+            Buttons {
+                blocked: root.blocked;
+                ok => {
+                    ok();
+                }
+                dismiss => {
+                    cancel();
+                }
+            }
+        }
+    }
+}
+
+// "Internet Protocol Version 4 (TCP/IPv4) Properties", and the same for IPv6.
+export component IpProperties inherits Window {
+    in property <bool> v6;
+    // 0: automatic, 1: manual, -1: another NetworkManager method, named in `other`.
+    in-out property <int> mode;
+    in-out property <int> dns-mode;
+    in property <string> other;
+    in property <Quad> address;
+    in property <Quad> mask;
+    in property <Quad> gateway;
+    in property <Quad> dns1;
+    in property <Quad> dns2;
+    out property <string> address-text: f-address.text;
+    out property <string> mask-text: f-mask.text;
+    out property <string> gateway-text: f-gateway.text;
+    out property <string> dns1-text: f-dns1.text;
+    out property <string> dns2-text: f-dns2.text;
+    in-out property <bool> validate;
+    in property <string> error;
+    in property <bool> blocked;
+    callback advanced();
+    callback ok();
+    callback cancel();
+
+    title: v6 ? "Internet Protocol Version 6 (TCP/IPv6) Properties" : "Internet Protocol Version 4 (TCP/IPv4) Properties";
+    width: v6 ? 500px : 440px;
+    default-font-size: 13px;
+    background: Theme.window;
+    forward-focus: first;
+
+    property <string> ip: v6 ? "IPv6" : "IP";
+    keys := FocusScope {
+        enabled: !blocked;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                cancel();
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                ok();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 10px;
+            TabPage {
+                title: "General";
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 7px;
+                    Text {
+                        text: "You can get " + ip + " settings assigned automatically if your network supports this capability. Otherwise, you need to ask your network administrator for the appropriate " + ip + " settings.";
+                        color: Theme.ink;
+                        wrap: word-wrap;
+                    }
+
+                    if mode == -1: Text {
+                        text: other;
+                        color: Theme.ink;
+                        opacity: 0.8;
+                        wrap: word-wrap;
+                    }
+                    first := Radio {
+                        text: "Obtain an " + ip + " address automatically";
+                        checked: mode == 0;
+                        blocked: root.blocked;
+                        picked => {
+                            mode = 0;
+                        }
+                    }
+
+                    GroupBox {
+                        title: "Use the following " + ip + " address:";
+                        radio: true;
+                        checked: mode == 1;
+                        blocked: root.blocked;
+                        picked => {
+                            mode = 1;
+                            dns-mode = 1;
+                        }
+                        GridLayout {
+                            spacing-horizontal: 10px;
+                            spacing-vertical: 6px;
+                            Row {
+                                Text {
+                                    text: v6 ? "IPv6 address:" : "IP address:";
+                                    color: Theme.ink;
+                                    vertical-alignment: center;
+                                    opacity: mode == 1 ? 1 : 0.55;
+                                }
+
+                                HorizontalLayout {
+                                    alignment: end;
+                                    f-address := IpField {
+                                        width: v6 ? 250px : 150px;
+                                        v6: root.v6;
+                                        initial: address;
+                                        enabled: mode == 1;
+                                        label: v6 ? "IPv6 address" : "IP address";
+                                        accepted => {
+                                            ok();
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row {
+                                Text {
+                                    text: v6 ? "Subnet prefix length:" : "Subnet mask:";
+                                    color: Theme.ink;
+                                    vertical-alignment: center;
+                                    opacity: mode == 1 ? 1 : 0.55;
+                                }
+
+                                HorizontalLayout {
+                                    alignment: end;
+                                    f-mask := IpField {
+                                        width: v6 ? 60px : 150px;
+                                        v6: root.v6;
+                                        initial: mask;
+                                        enabled: mode == 1;
+                                        label: v6 ? "Subnet prefix length" : "Subnet mask";
+                                        accepted => {
+                                            ok();
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row {
+                                Text {
+                                    text: "Default gateway:";
+                                    color: Theme.ink;
+                                    vertical-alignment: center;
+                                    opacity: mode == 1 ? 1 : 0.55;
+                                }
+
+                                HorizontalLayout {
+                                    alignment: end;
+                                    f-gateway := IpField {
+                                        width: v6 ? 250px : 150px;
+                                        v6: root.v6;
+                                        initial: gateway;
+                                        enabled: mode == 1;
+                                        label: "Default gateway";
+                                        accepted => {
+                                            ok();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Radio {
+                        text: "Obtain DNS server address automatically";
+                        checked: dns-mode == 0;
+                        enabled: mode != 1;
+                        blocked: root.blocked;
+                        picked => {
+                            dns-mode = 0;
+                        }
+                    }
+
+                    GroupBox {
+                        title: "Use the following DNS server addresses:";
+                        radio: true;
+                        checked: dns-mode == 1;
+                        blocked: root.blocked;
+                        picked => {
+                            dns-mode = 1;
+                        }
+                        GridLayout {
+                            spacing-horizontal: 10px;
+                            spacing-vertical: 6px;
+                            Row {
+                                Text {
+                                    text: "Preferred DNS server:";
+                                    color: Theme.ink;
+                                    vertical-alignment: center;
+                                    opacity: dns-mode == 1 ? 1 : 0.55;
+                                }
+
+                                HorizontalLayout {
+                                    alignment: end;
+                                    f-dns1 := IpField {
+                                        width: v6 ? 250px : 150px;
+                                        v6: root.v6;
+                                        initial: dns1;
+                                        enabled: dns-mode == 1;
+                                        label: "Preferred DNS server";
+                                        accepted => {
+                                            ok();
+                                        }
+                                    }
+                                }
+                            }
+
+                            Row {
+                                Text {
+                                    text: "Alternate DNS server:";
+                                    color: Theme.ink;
+                                    vertical-alignment: center;
+                                    opacity: dns-mode == 1 ? 1 : 0.55;
+                                }
+
+                                HorizontalLayout {
+                                    alignment: end;
+                                    f-dns2 := IpField {
+                                        width: v6 ? 250px : 150px;
+                                        v6: root.v6;
+                                        initial: dns2;
+                                        enabled: dns-mode == 1;
+                                        label: "Alternate DNS server";
+                                        accepted => {
+                                            ok();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            Check {
+                                text: "Validate settings upon exit";
+                                checked: validate;
+                                blocked: root.blocked;
+                                toggled(on) => {
+                                    validate = on;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
+
+                        Btn {
+                            width: 100px;
+                            text: "Advanced…";
+                            blocked: root.blocked;
+                            clicked => {
+                                advanced();
+                            }
+                        }
+                    }
+                }
+            }
+
+            if error != "": Text {
+                text: error;
+                color: Theme.error;
+                wrap: word-wrap;
+            }
+            Buttons {
+                blocked: root.blocked;
+                ok => {
+                    ok();
+                }
+                dismiss => {
+                    cancel();
+                }
+            }
+        }
+    }
+}
+
+// "Advanced TCP/IP Settings": more DNS servers, DNS search domains and the route metric.
+export component IpAdvanced inherits Window {
+    in property <bool> dns-enabled;
+    in-out property <string> extra-dns;
+    in-out property <string> search;
+    in-out property <bool> metric-auto;
+    in-out property <string> metric;
+    in property <string> error;
+    // Never set: nothing opens over this dialog.
+    in property <bool> blocked;
+    callback ok();
+    callback cancel();
+
+    title: "Advanced TCP/IP Settings";
+    width: 420px;
+    default-font-size: 13px;
+    background: Theme.window;
+    forward-focus: first;
+
+    FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                cancel();
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                ok();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 10px;
+            TabPage {
+                title: "IP Settings";
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    GroupBox {
+                        title: "DNS server addresses";
+                        Text {
+                            text: dns-enabled ? "More DNS servers, used in order after the preferred and alternate servers. Separate them with commas." : "Available when the DNS server addresses are set by hand.";
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                        }
+
+                        first := Field {
+                            label: "More DNS servers";
+                            enabled: dns-enabled;
+                            text <=> extra-dns;
+                            accepted => {
+                                ok();
+                            }
+                        }
+                    }
+
+                    GroupBox {
+                        title: "DNS suffixes";
+                        Text {
+                            text: "Append these DNS suffixes (in order), separated with commas:";
+                            color: Theme.ink;
+                            wrap: word-wrap;
+                        }
+
+                        Field {
+                            label: "DNS suffixes";
+                            text <=> search;
+                            accepted => {
+                                ok();
+                            }
+                        }
+                    }
+
+                    GroupBox {
+                        title: "Interface metric";
+                        Check {
+                            text: "Automatic metric";
+                            checked: metric-auto;
+                            toggled(on) => {
+                                metric-auto = on;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: start;
+                            Text {
+                                text: "Interface metric:";
+                                color: Theme.ink;
+                                vertical-alignment: center;
+                                opacity: metric-auto ? 0.55 : 1;
+                            }
+
+                            Field {
+                                width: 90px;
+                                label: "Interface metric";
+                                enabled: !metric-auto;
+                                text <=> metric;
+                                accepted => {
+                                    ok();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if error != "": Text {
+                text: error;
+                color: Theme.error;
+                wrap: word-wrap;
+            }
+            Buttons {
+                ok => {
+                    ok();
+                }
+                dismiss => {
+                    cancel();
+                }
+            }
+        }
+    }
+}
+
+// "Wi-Fi Status": what the adapter is connected to, and its addresses.
+export component AdapterStatus inherits Window {
+    in property <string> caption;
+    in property <image> window-icon;
+    in property <[Pair]> connection;
+    in property <[Pair]> details;
+    in property <bool> disabled;
+    in property <bool> has-profile;
+    in property <bool> blocked;
+    callback properties();
+    callback toggle();
+    callback dismiss();
+
+    title: caption;
+    icon: window-icon;
+    width: 400px;
+    default-font-size: 13px;
+    background: Theme.window;
+    forward-focus: done;
+
+    FocusScope {
+        enabled: !blocked;
+        key-pressed(event) => {
+            if (event.text == Key.Escape || event.text == Key.Return) {
+                dismiss();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 10px;
+            spacing: 10px;
+            TabPage {
+                title: "General";
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    GroupBox {
+                        title: "Connection";
+                        for pair in connection: HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                width: 150px;
+                                text: pair.key;
+                                color: Theme.ink;
+                            }
+
+                            Text {
+                                text: pair.value;
+                                color: Theme.ink;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    GroupBox {
+                        title: "Details";
+                        for pair in details: HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                width: 150px;
+                                text: pair.key;
+                                color: Theme.ink;
+                            }
+
+                            Text {
+                                text: pair.value;
+                                color: Theme.ink;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Btn {
+                            width: 100px;
+                            text: "Properties";
+                            enabled: has-profile;
+                            blocked: root.blocked;
+                            clicked => {
+                                properties();
+                            }
+                        }
+
+                        Btn {
+                            width: 100px;
+                            text: disabled ? "Enable" : "Disable";
+                            blocked: root.blocked;
+                            clicked => {
+                                toggle();
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                done := Btn {
+                    width: 80px;
+                    text: "Close";
+                    primary: true;
+                    blocked: root.blocked;
+                    clicked => {
+                        dismiss();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// "Manually connect to a wireless network": a network that does not broadcast its name.
+export component WifiAdd inherits Window {
+    in-out property <string> name;
+    // 0: open, 1: WPA2-Personal, 2: WPA3-Personal.
+    in-out property <int> security: 1;
+    in-out property <string> key;
+    in-out property <bool> hide-key: true;
+    in-out property <bool> auto: true;
+    in property <string> error;
+    // Never set: nothing opens over this dialog.
+    in property <bool> blocked;
+    callback ok();
+    callback cancel();
+
+    title: "Manually connect to a wireless network";
+    width: 470px;
+    default-font-size: 13px;
+    background: Theme.window;
+    forward-focus: first;
+
+    FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                cancel();
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                ok();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Text {
+                text: "Enter information for the wireless network you want to add";
+                color: Theme.link;
+                font-size: 15px;
+                wrap: word-wrap;
+            }
+
+            GridLayout {
+                spacing-horizontal: 12px;
+                spacing-vertical: 8px;
+                Row {
+                    Text {
+                        text: "Network name:";
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                    }
+
+                    first := Field {
+                        label: "Network name";
+                        text <=> name;
+                        accepted => {
+                            ok();
+                        }
+                    }
+                }
+
+                Row {
+                    Text {
+                        text: "Security type:";
+                        color: Theme.ink;
+                    }
+
+                    VerticalLayout {
+                        Radio {
+                            text: "No authentication (Open)";
+                            checked: security == 0;
+                            picked => {
+                                security = 0;
+                            }
+                        }
+
+                        Radio {
+                            text: "WPA2-Personal";
+                            checked: security == 1;
+                            picked => {
+                                security = 1;
+                            }
+                        }
+
+                        Radio {
+                            text: "WPA3-Personal";
+                            checked: security == 2;
+                            picked => {
+                                security = 2;
+                            }
+                        }
+                    }
+                }
+
+                Row {
+                    Text {
+                        text: "Security key:";
+                        color: Theme.ink;
+                        vertical-alignment: center;
+                        opacity: security > 0 ? 1 : 0.55;
+                    }
+
+                    Field {
+                        label: "Security key";
+                        password: hide-key;
+                        enabled: security > 0;
+                        text <=> key;
+                        accepted => {
+                            ok();
+                        }
+                    }
+                }
+
+                Row {
+                    Rectangle { }
+
+                    Check {
+                        text: "Hide characters";
+                        checked: hide-key;
+                        enabled: security > 0;
+                        toggled(on) => {
+                            hide-key = on;
+                        }
+                    }
+                }
+            }
+
+            Check {
+                text: "Start this connection automatically";
+                checked: auto;
+                toggled(on) => {
+                    auto = on;
+                }
+            }
+
+            Text {
+                text: "DoroShell connects even if the network is not broadcasting its name.";
+                color: Theme.ink;
+                opacity: 0.8;
+                wrap: word-wrap;
+            }
+
+            if error != "": Text {
+                text: error;
+                color: Theme.error;
+                wrap: word-wrap;
+            }
+            Buttons {
+                ok-text: "Connect";
+                ok => {
+                    ok();
+                }
+                dismiss => {
+                    cancel();
+                }
+            }
+        }
+    }
+}
+
+// A message, or a question when `ask` adds Cancel.
+export component Notice inherits Window {
+    in property <string> caption;
+    in property <string> heading;
+    in property <string> text;
+    in property <string> ok-text: "OK";
+    in property <bool> ask;
+    // Never set: nothing opens over this dialog.
+    in property <bool> blocked;
+    callback ok();
+    callback cancel();
+
+    title: caption;
+    width: 400px;
+    default-font-size: 13px;
+    background: Theme.window;
+    forward-focus: keys;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                cancel();
+                return accept;
+            }
+            if (event.text == Key.Return) {
+                ok();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 12px;
+            Text {
+                text: heading;
+                color: Theme.link;
+                font-size: 15px;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: root.text;
+                color: Theme.ink;
+                wrap: word-wrap;
+            }
+
+            Buttons {
+                ok-text: root.ok-text;
+                cancel: ask;
+                ok => {
+                    ok();
+                }
+                dismiss => {
+                    cancel();
+                }
+            }
+        }
+    }
+}

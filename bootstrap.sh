@@ -22,8 +22,8 @@ c7ad7ad310a0b5c08829a8d49bc980005c3deaec7cfa478ec8893f8b94ab1557  rust/doroshell
 c0bc13a142d454fe5ae1a58ae4d0294219bfe2305dff48865d2c045a48cda74a  rust/doroshell-maintenance/src/bundle.rs
 4214f3219a93e41768713c525ba84aa1ef80e3ef7a6714f55f9cbfec374eff11  rust/doroshell-maintenance/src/cli.rs
 d740a0b8254769184a9c619879b33093122c2b2361c838ba0a7be8c1ff862c03  rust/doroshell-maintenance/src/gamer.rs
-9794f266cc43a40c569cac9242b44c08a4f859010cd04ab3fec7b08aebe1ea5f  rust/doroshell-maintenance/src/transaction.rs
-79c0047780f45d5a6912f3edb2f68765dddca2a445b63e9d3d81db42065f31a2  rust/doroshell-check/src/packages.rs
+ed3168ce678535699d1798c6f35401d0d39de08d2b828643838e473ea28a685a  rust/doroshell-maintenance/src/transaction.rs
+4e708fad128130eb3866e88d46ca09ac649c23b074ccf3d470d50cbd6e9b8de2  rust/doroshell-check/src/packages.rs
 INPUTS
 while read -r hash file; do
     mkdir -p -- "$d/$(dirname -- "$file")"

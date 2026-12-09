@@ -63,6 +63,21 @@ fn run(args: &[&str]) -> Res<Option<String>> {
             }
             out.join("\n")
         }
+        ["--frame"] => {
+            // The login and scale-change refresh: the managed theme redrawn at the saved scale. The
+            // application appearance (GTK files, colour scheme) is left as it is.
+            let h = home()?;
+            let status = transaction::status(&h)?;
+            if status["managed"] != true || status["pending"] != false {
+                return Ok(Some(String::new()));
+            }
+            let preset = status["preset"].as_str().unwrap_or("windows").to_string();
+            let out = transaction::change(&h, &preset, false, false, &transaction::Xfconf(h.clone()))?;
+            if out.iter().any(|name| name.contains("panel-theme")) {
+                transaction::restart_panel(&h);
+            }
+            out.join("\n")
+        }
         ["--apps", mode @ ("dark" | "light")] => {
             let h = home()?;
             appearance::choose(&h, *mode == "dark")?;
@@ -95,7 +110,7 @@ fn main() {
             0
         }
         Ok(None) => {
-            eprintln!("Use --list, --palettes, --status, --plan PRESET, --apply PRESET [--apps dark|light], --restore, --apps dark|light or --generate PRESET NEW_DIRECTORY.");
+            eprintln!("Use --list, --palettes, --status, --plan PRESET, --apply PRESET [--apps dark|light], --frame, --restore, --apps dark|light or --generate PRESET NEW_DIRECTORY.");
             2
         }
         Err(e) => {

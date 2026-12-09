@@ -65,7 +65,6 @@ inline constexpr Package all[] = {
     {"libnm", Group::Network},
     {"libnma", Group::Network},
     {"gtk3", Group::Network},
-    {"nm-connection-editor", Group::Network},
     {"network-manager-applet", Group::Network},
     {"dnsmasq", Group::Network},
     {"nftables", Group::Network},

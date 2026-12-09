@@ -112,10 +112,15 @@ pub(crate) fn validate_scope(scope: &str, j: &Value) -> Result<()> {
         return Err("Invalid launcher journal inventory".into());
     }
     for (key, row) in j["files"].as_object().unwrap() {
-        if matches!(key.as_str(), UPDATE_COMMAND | REMOVE_COMMAND) && row["original"] != absent() {
-            return Err("A migration-created command must have been absent originally".into());
+        if matches!(
+            key.as_str(),
+            UPDATE_COMMAND | REMOVE_COMMAND | crate::appearance_upgrade::ENTRY
+        ) && row["original"] != absent()
+        {
+            return Err("A newly registered launcher must have been absent originally".into());
         }
         if row["after"] == absent()
+            && scope != crate::appearance_upgrade::SCOPE
             && !(j.get("legacy").is_some() && matches!(key.as_str(), OLD_RC | OLD_SNAP))
         {
             return Err("Missing target launcher".into());
@@ -212,7 +217,12 @@ pub(crate) fn finish(home: &Path, file: &Path, j: &mut Value) -> Result<()> {
         let current = read(f)?;
         let dest = transition(k, &current, before, target, workspace, &j["files"][k])?;
         if dest != current {
-            if matches!(k.as_str(), UPDATE_COMMAND | REMOVE_COMMAND) && current == absent() {
+            if matches!(
+                k.as_str(),
+                UPDATE_COMMAND | REMOVE_COMMAND | crate::appearance_upgrade::ENTRY
+            ) && current == absent()
+                && dest != absent()
+            {
                 create_new(f, &dest)?;
             } else {
                 write(f, &dest)?;
@@ -285,7 +295,7 @@ fn switch_files(
         _ => Ok(()),
     }
 }
-fn switch_launcher_files(
+pub(crate) fn switch_launcher_files(
     home: &Path,
     bin: &Path,
     scope: &str,
@@ -662,6 +672,8 @@ pub fn run() -> ExitCode {
             | "--finish-rc2-theme"
             | "--cancel-rc2-theme"
             | "--wm-login"
+            | "--appearance-login"
+            | "--release-appearance"
             | "--wm-restore-login"
                 if op.is_none() =>
             {
@@ -690,6 +702,24 @@ pub fn run() -> ExitCode {
         home_ok(&home)?;
         let exe = env::current_exe()?;
         let bin = exe.parent().ok_or("Missing executable directory")?;
+        if matches!(op, "appearance-login" | "release-appearance") {
+            use crate::appearance_upgrade::{self, Action};
+            if scope.is_some()
+                || op == "appearance-login"
+                    && env::var_os("HOME").as_deref() != Some(home.as_os_str())
+            {
+                return Err("Unexpected appearance login scope or home".into());
+            }
+            return appearance_upgrade::run(
+                &home,
+                bin,
+                if op == "appearance-login" {
+                    Action::Login
+                } else {
+                    Action::Release
+                },
+            );
+        }
         if let Some(target) = target_runtime {
             let rust = bin.parent().ok_or("Missing runtime directory")?;
             return match op {

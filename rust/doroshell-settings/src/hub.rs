@@ -66,7 +66,7 @@ pub fn links(bin: &Path) -> Vec<Link> {
     let native = |name: &str| executable(&bin.join(name));
     let command = |page, label, path: Option<PathBuf>, args: &'static [&'static str]| Link { page, label, target: Target::Command(path, args) };
     let desktop = |page, label, ids: &'static [&'static str]| Link { page, label, target: Target::Desktop(ids) };
-    let start = native("doroshell-start");
+    let (start, network) = (native("doroshell-start"), native("doroshell-network"));
     let mut links = vec![
         command(START, "Open Start menu", start.clone(), &[]),
         command(START, "Edit folder links…", start.clone(), &["--settings"]),
@@ -89,7 +89,8 @@ pub fn links(bin: &Path) -> Vec<Link> {
     links.extend([
         command(HARDWARE, "Device overrides…", native("doroshell-input-overrides"), &[]),
         desktop(PROGRAMS, "Choose default applications…", &["lxqt-config-file-associations.desktop"]),
-        command(NETWORK, "Wi-Fi & Network…", native("doroshell-network"), &[]),
+        command(NETWORK, "Network and Sharing Center…", network.clone(), &["--center"]),
+        command(NETWORK, "Wi-Fi & Network…", network, &[]),
         command(PROGRAMS, "Clipboard history…", native("doroshell-clipboard"), &["--show"]),
         desktop(APPEARANCE, "LXQt appearance settings…", &["lxqt-config-appearance.desktop"]),
     ]);
@@ -277,6 +278,7 @@ mod tests {
         assert_eq!(command("Desktop and wallpaper preferences…"), (Some("pcmanfm-qt".into()), vec!["--profile", "lxqt", "--desktop-pref=general"]));
         assert_eq!(command("Clipboard history…"), (Some("doroshell-clipboard".into()), vec!["--show"]));
         assert_eq!(command("Wi-Fi & Network…"), (None, vec![]));
+        assert_eq!(command("Network and Sharing Center…"), (None, vec!["--center"]));
         // Without the native input dialog and the patched file manager the LXQt entries stand in.
         let labels: Vec<&str> = links(&temp("links-empty")).iter().map(|link| link.label).collect();
         assert!(labels.contains(&"Keyboard and Mouse settings…") && labels.contains(&"Desktop preferences…") && labels.contains(&"Display settings…"));

@@ -393,8 +393,12 @@ fn theme_upgrade() {
     assert!(t.json(THEME)["backup"].get(RC).is_none());
     let calls = t.contents("theme-probe");
     assert!(calls.contains("--apply heretic unix:path=/dev/null"));
+    let login = ".config/autostart/doroshell-appearance-upgrade.desktop";
+    assert!(t.contents(login).contains("--appearance-login"));
     t.core(&["--refresh"], true);
     assert_eq!(calls, t.contents("theme-probe"));
+    t.core(&["--remove"], true);
+    assert_eq!(t.get(login), absent());
     let t = Install::new();
     t.put(THEME, &serde_json::to_vec(&old).unwrap(), 0o600);
     t.core(&["--apply", "--modules", "theme"], true);

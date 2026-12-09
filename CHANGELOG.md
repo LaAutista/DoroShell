@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+When an existing DoroShell theme first gains application appearance support, the next LXQt login applies the saved Dark or Light choice. Later logins and updates preserve personal GTK changes.
+
+Network settings are DoroShell's own, in the Windows 7 style: a Network and Sharing Center with the connection map, Change adapter settings, adapter status and properties, IPv4 and IPv6 properties (automatic or static address and DNS), Manage wireless networks with priorities, and hidden networks. "Advanced settings…" in the Wi-Fi window and DoroShell Settings open it; nm-connection-editor is no longer used. Enterprise (802.1X) and WEP networks are not set up here.
+
+Xfwm4’s window menu now opens at your saved UI scale from the start of an LXQt session. You can open it with Alt+Space or by right-clicking a title bar.
+
 A fresh CachyOS install offers Gamer Essentials once. The optional apps stay installed when DoroShell is removed.
 
 DoroShell Settings is now a Windows 7 style Control Panel drawn in the current theme. It has categories with icons, back and forward, and search. The Appearance and Personalization page has theme tiles, a preview that grows with the chosen scale, the scaling sizes and a "Use dark theme for all applications" switch. OK, Cancel and Apply change only what you changed.

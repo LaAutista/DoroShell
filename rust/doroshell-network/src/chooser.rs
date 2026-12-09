@@ -4,7 +4,6 @@ use crate::model::{self, Settings, Snapshot, Target};
 use crate::nm::Nm;
 use crate::{MenuEntry, Network, WifiRow, WireRow};
 use gio::glib::prelude::*;
-use gio::prelude::*;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -53,6 +52,8 @@ pub struct Chooser {
     ui: slint::Weak<Network>,
     nm: Nm,
     state: RefCell<State>,
+    // Opens the Network and Sharing Center, on a saved profile's properties when given one.
+    center: Box<dyn Fn(Option<String>)>,
 }
 
 const HIDDEN_KEYS: [&str; 3] = ["open", "wpa-psk", "sae"];
@@ -110,8 +111,8 @@ fn random_password() -> String {
 }
 
 impl Chooser {
-    pub fn new(ui: &Network, nm: Nm) -> Rc<Self> {
-        let chooser = Rc::new(Chooser { ui: ui.as_weak(), nm, state: RefCell::default() });
+    pub fn new(ui: &Network, nm: Nm, center: impl Fn(Option<String>) + 'static) -> Rc<Self> {
+        let chooser = Rc::new(Chooser { ui: ui.as_weak(), nm, state: RefCell::default(), center: Box::new(center) });
         macro_rules! on {
             ($setter:ident, |$this:ident $(, $arg:ident)*| $body:expr) => {{
                 let $this = chooser.clone();
@@ -214,11 +215,7 @@ impl Chooser {
                 ui.set_dialog_security(1);
             }
         });
-        on!(on_advanced, |c| {
-            if let Some(ui) = c.ui.upgrade() {
-                Self::edit_advanced(&ui, None);
-            }
-        });
+        on!(on_advanced, |c| (c.center)(None));
         on!(on_dialog_edited, |c| c.dialog_edited());
         on!(on_dialog_accept, |c| c.dialog_accept());
         on!(on_dialog_cancel, |c| drop(c.dialog_close()));
@@ -431,26 +428,6 @@ impl Chooser {
         ui.set_menu_open(true);
     }
 
-    fn edit_advanced(ui: &Network, uuid: Option<&str>) {
-        if let Some(uuid) = uuid {
-            match std::process::Command::new("/usr/bin/nm-connection-editor").args(["--edit", uuid]).spawn() {
-                // Reap the editor when it exits; the chooser does not wait for it.
-                Ok(mut editor) => drop(std::thread::spawn(move || editor.wait())),
-                Err(_) => ui.set_feedback("Could not open the connection editor.".into()),
-            }
-            return;
-        }
-        let entry = gio::AppInfo::all().into_iter().find(|app| app.id().is_some_and(|id| id == "nm-connection-editor.desktop"));
-        match entry {
-            None => ui.set_feedback("Install nm-connection-editor to manage saved networks.".into()),
-            Some(entry) => {
-                if let Err(error) = entry.launch(&[], gio::AppLaunchContext::NONE) {
-                    ui.set_feedback(error.message().into());
-                }
-            }
-        }
-    }
-
     fn prompt(ui: &Network, kind: &str, title: &str, heading: &str, text: &str, hint: &str, ok: &str) {
         ui.set_dialog_title(title.into());
         ui.set_dialog_heading(heading.into());
@@ -587,7 +564,8 @@ impl Chooser {
         }
         let profile = &s.snap.profiles[&path];
         if !model::editable_secret(profile) {
-            return Self::edit_advanced(ui, Some(&profile_uuid(s, &path)));
+            ui.set_feedback("This network's security settings cannot be changed here. Its properties are open in the Network and Sharing Center.".into());
+            return (self.center)(Some(path));
         }
         let settings = profile.settings.clone();
         let key = model::text(&settings, "802-11-wireless-security", "key-mgmt");
@@ -604,7 +582,7 @@ impl Chooser {
         let Some(ap) = s.snap.ap(t) else { return stale(ui) };
         let key = ap.security();
         if key == "unsupported" {
-            return ui.set_feedback("Unsupported wireless security. Open advanced settings for more options.".into());
+            return ui.set_feedback("This network uses a kind of wireless security that DoroShell does not support.".into());
         }
         let Some(settings) = model::wifi_profile(&ap.ssid, key, false) else {
             return ui.set_feedback("Could not create a personal Wi-Fi profile.".into());
@@ -613,9 +591,8 @@ impl Chooser {
             Self::ask_password(ui, &model::ssid_name(&ap.ssid), false);
             s.pending = Some(Pending::Join { t: t.clone(), settings, key: key.into() });
         } else if key != "open" && key != "owe" {
-            // Enterprise and WEP need certificates or key formats this window does not ask for.
-            ui.set_feedback("This network uses enterprise or legacy security. Add it in the connection editor.".into());
-            Self::edit_advanced(ui, None);
+            // Enterprise and WEP need certificates or key formats DoroShell does not ask for.
+            ui.set_feedback("This network uses enterprise or legacy security, which DoroShell cannot set up.".into());
         } else {
             self.activate(s, ui, t, Activation::New(settings));
         }

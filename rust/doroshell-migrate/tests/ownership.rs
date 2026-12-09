@@ -245,6 +245,9 @@ fn owned_routes_refresh_and_undo_without_mutating_rc2_or_user_data() -> Result<(
     write(&f.home.join(SETTINGS), &f.original[SETTINGS])?;
     f.run("--apply", true)?;
     let first = f.raw(RECORD)?;
+    fs::write(f.home.join("reject-wm"), "")?;
+    f.run("--refresh", false)?;
+    fs::remove_file(f.home.join("reject-wm"))?;
     f.run("--apply", true)?;
     assert_eq!(f.raw(RECORD)?, first);
     assert_eq!(f.argv(SNAP)?, ["/usr/bin/true"]);
@@ -335,6 +338,69 @@ fn missing_commands_are_registered_on_migration_and_on_refresh_of_an_older_journ
     for (key, original) in &f.original {
         assert_eq!(&f.raw(key)?, original);
     }
+    Ok(())
+}
+
+#[test]
+fn managed_appearance_on_an_already_migrated_home_is_staged_and_undone() -> Result<()> {
+    let mut f = Fixture::menu()?;
+    fs::copy("/usr/bin/true", f.bin.join("doroshell-setup"))?;
+    f.run("--apply", true)?;
+    let login = ".config/autostart/doroshell-appearance-upgrade.desktop";
+    assert_eq!(f.raw(login)?, absent());
+    f.save(
+        ".local/state/doroshell/theme.json",
+        &json!({"selected":"polar"}),
+    )?;
+    f.run("--refresh", true)?;
+    let queued = f.raw(login)?;
+    assert!(String::from_utf8(bytes(&queued)?)?.contains("--appearance-login"));
+    f.run("--refresh", true)?;
+    assert_eq!(f.raw(login)?, queued);
+    f.advance()?;
+    f.run("--refresh", true)?;
+    assert!(String::from_utf8(bytes(&f.raw(login)?)?)?.contains(f.bin.to_str().unwrap()));
+    f.run("--undo", true)?;
+    assert_eq!(f.raw(login)?, absent());
+    assert_eq!(
+        f.raw(".local/state/doroshell-native/appearance-upgrade.json")?,
+        absent()
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "set DOROSHELL_TEST_SETUP to the compiled setup binary"]
+fn unchanged_migration_refreshes_the_real_pre_dpi_wm_launcher_and_recovers_its_receipt(
+) -> Result<()> {
+    use doroshell_setup::files::present;
+    const LAUNCHER: &str = ".local/share/doroshell/xfwm-launch/doroshell-xfwm4";
+    let f = Fixture::full()?;
+    fs::copy(
+        std::env::var_os("DOROSHELL_TEST_SETUP").unwrap(),
+        f.bin.join("doroshell-setup"),
+    )?;
+    f.run("--apply", true)?;
+    let migration = f.raw(RECORD)?;
+    let expected = f.raw(LAUNCHER)?;
+    assert!(String::from_utf8(bytes(&expected)?)?.contains("restore-dpi"));
+    let old = present(b"#!/bin/sh\nexec xfwm4 --compositor=off\n", 0o755);
+    let mut receipt: Value = serde_json::from_slice(&bytes(&f.raw(WM)?)?)?;
+    receipt["files"][LAUNCHER]["after"] = old.clone();
+    f.save(WM, &receipt)?;
+    write(&f.home.join(LAUNCHER), &old)?;
+    f.run("--refresh", true)?;
+    assert_eq!(f.raw(LAUNCHER)?, expected);
+    assert_eq!(f.raw(RECORD)?, migration);
+
+    let mut interrupted: Value = serde_json::from_slice(&bytes(&f.raw(WM)?)?)?;
+    interrupted["phase"] = json!("applying");
+    f.save(WM, &interrupted)?;
+    write(&f.home.join(LAUNCHER), &old)?;
+    f.run("--recover", true)?;
+    assert_eq!(f.raw(LAUNCHER)?, expected);
+    f.run("--undo", true)?;
+    assert_eq!(f.raw(LAUNCHER)?, absent());
     Ok(())
 }
 

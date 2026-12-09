@@ -2,7 +2,7 @@
 //! A stand-in NetworkManager for tests, served on a private bus. It holds the object tree that
 //! GetManagedObjects returns and applies the few methods the chooser calls.
 use crate::model::{self, Settings};
-use crate::nm::{object_path, ACCESS_POINT, ACTIVE, DEVICE, NAME, PROFILE, ROOT, WIRED, WIRELESS};
+use crate::nm::{object_path, ACCESS_POINT, ACTIVE, DEVICE, IP4, NAME, PROFILE, ROOT, WIRED, WIRELESS};
 use gio::glib::{prelude::*, Variant, VariantTy};
 use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
@@ -74,17 +74,28 @@ impl Fake {
             ("Managed", true.to_variant()),
             ("ActiveConnection", object_path("/")),
             ("AvailableConnections", paths([])),
+            ("Driver", (if kind == 2 { "mt7921e" } else { "r8169" }).to_variant()),
+            ("HwAddress", format!("02:00:00:00:00:{:02X}", self.next).to_variant()),
+            ("Autoconnect", true.to_variant()),
+            ("Ip4Connectivity", 1u32.to_variant()),
+            ("Ip6Connectivity", 1u32.to_variant()),
+            ("Ip4Config", object_path("/")),
+            ("Ip6Config", object_path("/")),
         ]);
         self.objects.insert(path.clone(), HashMap::from([(DEVICE.to_string(), device), (extra.0.to_string(), extra.1)]));
         path
     }
     pub fn add_wifi(&mut self, iface: &str, caps: u32) -> String {
-        let wireless =
-            props(vec![("AccessPoints", paths([])), ("ActiveAccessPoint", object_path("/")), ("WirelessCapabilities", caps.to_variant())]);
+        let wireless = props(vec![
+            ("AccessPoints", paths([])),
+            ("ActiveAccessPoint", object_path("/")),
+            ("WirelessCapabilities", caps.to_variant()),
+            ("Bitrate", 866_700u32.to_variant()),
+        ]);
         self.device(iface, 2, (WIRELESS, wireless))
     }
     pub fn add_ethernet(&mut self, iface: &str, carrier: bool) -> String {
-        self.device(iface, 1, (WIRED, props(vec![("Carrier", carrier.to_variant())])))
+        self.device(iface, 1, (WIRED, props(vec![("Carrier", carrier.to_variant()), ("Speed", 1000u32.to_variant())])))
     }
     pub fn add_ap(&mut self, device: &str, ssid: &str, strength: u8, rsn: u32) -> String {
         let path = format!("{ROOT}/AccessPoint/{}", self.id());
@@ -106,8 +117,11 @@ impl Fake {
         edit(&mut items);
         group.insert(key.to_string(), paths(&items));
     }
-    fn set(&mut self, object: &str, interface: &str, key: &str, value: Variant) {
+    pub fn set(&mut self, object: &str, interface: &str, key: &str, value: Variant) {
         self.objects.get_mut(object).unwrap().get_mut(interface).unwrap().insert(key.to_string(), value);
+    }
+    pub fn get(&self, object: &str, interface: &str, key: &str) -> Variant {
+        self.objects[object][interface][key].clone()
     }
     /// Saves a profile and offers it on the device.
     pub fn add_profile(&mut self, device: &str, settings: Settings) -> String {
@@ -131,18 +145,42 @@ impl Fake {
     fn deactivate(&mut self, device: &str) {
         let old = self.objects[device][DEVICE]["ActiveConnection"].str().unwrap().to_string();
         self.objects.remove(&old);
+        if let Some(config) = self.objects[device][DEVICE]["Ip4Config"].str().filter(|p| p.len() > 1).map(String::from) {
+            self.objects.remove(&config);
+        }
+        if self.get(ROOT, NAME, "PrimaryConnection").str() == Some(&old) {
+            self.set(ROOT, NAME, "PrimaryConnection", object_path("/"));
+        }
         self.set(device, DEVICE, "ActiveConnection", object_path("/"));
+        self.set(device, DEVICE, "Ip4Config", object_path("/"));
+        self.set(device, DEVICE, "Ip4Connectivity", 1u32.to_variant());
         self.set(device, DEVICE, "State", 30u32.to_variant());
         if self.objects[device].contains_key(WIRELESS) {
             self.set(device, WIRELESS, "ActiveAccessPoint", object_path("/"));
         }
     }
-    fn activate(&mut self, profile: &str, device: &str, ap: &str) -> String {
+    pub fn activate(&mut self, profile: &str, device: &str, ap: &str) -> String {
         self.deactivate(device);
         let path = format!("{ROOT}/ActiveConnection/{}", self.id());
         let id = self.profiles.get(profile).map(|p| model::text(p, "connection", "id")).unwrap_or_else(|| "Wired connection".into());
         let active = props(vec![("Id", id.to_variant()), ("Connection", object_path(profile)), ("State", 2u32.to_variant())]);
         self.objects.insert(path.clone(), HashMap::from([(ACTIVE.to_string(), active)]));
+        // The addresses a router would hand out: 192.168.1.<n>/24 behind 192.168.1.1.
+        let config = format!("{ROOT}/IP4Config/{}", self.id());
+        let entry = |address: String, prefix: Option<u32>| {
+            let mut e = HashMap::from([("address".to_string(), address.to_variant())]);
+            e.extend(prefix.map(|p| ("prefix".to_string(), p.to_variant())));
+            e
+        };
+        let ip4 = props(vec![
+            ("AddressData", vec![entry(format!("192.168.1.{}", 10 + self.next % 200), Some(24))].to_variant()),
+            ("Gateway", "192.168.1.1".to_variant()),
+            ("NameserverData", vec![entry("192.168.1.1".into(), None)].to_variant()),
+        ]);
+        self.objects.insert(config.clone(), HashMap::from([(IP4.to_string(), ip4)]));
+        self.set(device, DEVICE, "Ip4Config", object_path(&config));
+        self.set(device, DEVICE, "Ip4Connectivity", 4u32.to_variant());
+        self.set(ROOT, NAME, "PrimaryConnection", object_path(&path));
         self.set(device, DEVICE, "ActiveConnection", object_path(&path));
         self.set(device, DEVICE, "State", 100u32.to_variant());
         if ap != "/" {
@@ -177,6 +215,15 @@ impl Fake {
                 Ok(None)
             }
             "RequestScan" => Ok(None),
+            "CheckConnectivity" => Ok(Some((self.get(ROOT, NAME, "Connectivity").get::<u32>().unwrap_or(0),).to_variant())),
+            "Disconnect" => {
+                if self.objects[path][DEVICE]["ActiveConnection"].str() == Some("/") {
+                    return Err("This device is not active".into());
+                }
+                self.deactivate(path);
+                self.set(path, DEVICE, "Autoconnect", false.to_variant());
+                Ok(None)
+            }
             "AddAndActivateConnection" => {
                 let settings: Settings = arg(0)?.get().ok_or("bad profile")?;
                 let (device, ap) = (text(1)?, text(2)?);
@@ -225,7 +272,12 @@ pub fn changed(bus: &gio::DBusConnection) {
 pub fn serve(address: &str) -> (gio::DBusConnection, Arc<Mutex<Fake>>) {
     let bus = connect(address);
     let state = Arc::new(Mutex::new(Fake::default()));
-    let root = props(vec![("WirelessEnabled", true.to_variant()), ("WirelessHardwareEnabled", true.to_variant())]);
+    let root = props(vec![
+        ("WirelessEnabled", true.to_variant()),
+        ("WirelessHardwareEnabled", true.to_variant()),
+        ("Connectivity", 4u32.to_variant()),
+        ("PrimaryConnection", object_path("/")),
+    ]);
     state.lock().unwrap().objects.insert(ROOT.to_string(), HashMap::from([(NAME.to_string(), root)]));
     let shared = state.clone();
     bus.add_filter(move |bus, message, incoming| {

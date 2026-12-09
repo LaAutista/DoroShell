@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The theme palette and the controls shared by the chooser and the Network and Sharing Center.
+
+// The DoroShell theme palette (~/.config/doroshell/theme.conf), "windows" by default.
+export global Theme {
+    in property <color> base: #fff5fb;
+    in property <color> window: #f4dce9;
+    in property <color> ink: #351329;
+    in property <color> edge: #b9799e;
+    in property <color> selection: #edafd2;
+    in property <color> accent: #934369;
+    // Derived shades for the Control Panel windows: links in the theme's accent, as in DoroShell Settings.
+    out property <bool> dark: base.to-hsv().value < 0.5;
+    out property <color> link: accent;
+    out property <color> error: dark ? #ff9090 : #b3001b;
+    out property <color> rule: edge.transparentize(0.45);
+    out property <brush> pane: @linear-gradient(180deg, selection 0%, selection.mix(base, 0.45) 100%);
+}
+
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> primary;
+    in property <bool> link;
+    // True while a menu or prompt covers this control: it stops taking input.
+    in property <bool> blocked;
+    callback clicked();
+    public function grab() {
+        scope.focus();
+    }
+
+    property <bool> live: enabled && !blocked;
+    forward-focus: scope;
+    min-width: label.preferred-width + 20px;
+    height: 28px;
+    horizontal-stretch: 0;
+    border-radius: 4px;
+    border-width: scope.has-focus ? 2px : link ? 0px : 1px;
+    border-color: Theme.edge;
+    background: link ? transparent : @linear-gradient(180deg, Theme.base 0%, (primary ? Theme.selection : Theme.window) 100%);
+    opacity: enabled ? 1 : 0.5;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => {
+        if (live) {
+            clicked();
+        }
+    }
+    label := Text {
+        text: root.text;
+        color: Theme.ink;
+        font-weight: primary ? 700 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    if link: Rectangle {
+        x: 10px;
+        y: parent.height - 6px;
+        width: parent.width - 20px;
+        height: 1px;
+        background: Theme.ink;
+    }
+    scope := FocusScope {
+        enabled: live;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        TouchArea {
+            enabled: live;
+            clicked => {
+                root.clicked();
+            }
+        }
+    }
+}
+
+export component Check inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    // True while a menu or prompt covers this control: it stops taking input.
+    in property <bool> blocked;
+    in property <bool> checked;
+    callback toggled(on: bool);
+
+    property <bool> live: enabled && !blocked;
+    function flip() {
+        toggled(!checked);
+    }
+    forward-focus: scope;
+    min-width: 26px + label.preferred-width;
+    height: 24px;
+    horizontal-stretch: 0;
+    opacity: enabled ? 1 : 0.5;
+    accessible-role: checkbox;
+    accessible-label: text;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-enabled: enabled;
+    accessible-action-default => {
+        if (live) {
+            flip();
+        }
+    }
+    Rectangle {
+        x: 1px;
+        y: 4px;
+        width: 16px;
+        height: 16px;
+        border-radius: 3px;
+        border-width: scope.has-focus ? 2px : 1px;
+        border-color: Theme.edge;
+        background: Theme.base;
+        if checked: Path {
+            x: 3px;
+            y: 3px;
+            width: 10px;
+            height: 10px;
+            viewbox-width: 10;
+            viewbox-height: 10;
+            commands: "M 1 5 L 4 8 L 9 2";
+            stroke: Theme.ink;
+            stroke-width: 2px;
+        }
+    }
+
+    label := Text {
+        x: 24px;
+        text: root.text;
+        color: Theme.ink;
+        vertical-alignment: center;
+    }
+
+    scope := FocusScope {
+        enabled: live;
+        key-pressed(event) => {
+            if (event.text == " ") {
+                flip();
+                return accept;
+            }
+            reject
+        }
+        TouchArea {
+            enabled: live;
+            clicked => {
+                flip();
+            }
+        }
+    }
+}
+
+export component Field inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <bool> password;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback edited();
+    callback accepted();
+    public function grab() {
+        input.focus();
+    }
+
+    forward-focus: input;
+    height: 30px;
+    border-radius: 4px;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: Theme.edge;
+    background: Theme.base;
+    opacity: enabled ? 1 : 0.55;
+    clip: true;
+    input := TextInput {
+        x: 7px;
+        width: parent.width - 14px;
+        vertical-alignment: center;
+        color: Theme.ink;
+        single-line: true;
+        enabled: root.enabled;
+        input-type: root.password ? InputType.password : InputType.text;
+        accessible-label: root.label;
+        edited => {
+            root.edited();
+        }
+        accepted => {
+            root.accepted();
+        }
+    }
+}

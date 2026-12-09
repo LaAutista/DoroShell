@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! doroshell-display query | apply JSON | scale PERCENT | restore
+//! doroshell-display query | apply JSON | scale PERCENT | restore | restore-dpi
+//! `restore-dpi` only sets Xft.dpi from the saved scale, for the session to run before the window manager.
 //! `apply` tests a refresh rate and/or NVIDIA VSync, waits 15 s for "keep\n" on stdin, and puts the
 //! original back otherwise. Kept choices and the UI scale are saved and reapplied by `restore` at login.
 mod saved;
@@ -430,6 +431,12 @@ fn start(args: &[String]) -> Result<i32, Error> {
             write_message(answer);
         }
         ["restore"] => return Ok(restore()),
+        ["restore-dpi"] => {
+            // Unset or invalid: the user's own Xft.dpi resource stays as it is.
+            if let Some(percent) = saved::explicit_scale(&saved::load()) {
+                saved::set_xft_dpi(96 * percent / 100).map_err(Error::new)?;
+            }
+        }
         ["scale", percent] => {
             let percent = percent.parse().map_err(|_| Error::new("Expected a scale percentage"))?;
             saved::set_scale(percent).map_err(Error::new)?;
@@ -445,7 +452,7 @@ fn start(args: &[String]) -> Result<i32, Error> {
             let request: Value = serde_json::from_str(request).map_err(|_| Error::new("Invalid display request"))?;
             guard(request.as_object().ok_or_else(|| Error::new("Invalid display request"))?)?;
         }
-        _ => return Err(Error::new("Expected query, apply JSON, scale PERCENT or restore")),
+        _ => return Err(Error::new("Expected query, apply JSON, scale PERCENT, restore or restore-dpi")),
     }
     Ok(0)
 }

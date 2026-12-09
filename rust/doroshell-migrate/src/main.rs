@@ -684,6 +684,11 @@ fn plan(home: &Path, action: &str, prior: Value) -> Result<()> {
                     .all(|(key, v)| old.get(key).is_some_and(|e| e["to"] == v["to"]))
         })
     {
+        // The WM launcher is owned by setup and can change between releases
+        // even when all the migration's own routes still have the same bytes.
+        if owns_wm {
+            wm_action(home, "--apply", workspace.is_some())?;
+        }
         for (scope, _) in scopes {
             registration(home, scope, "apply")?;
         }
@@ -775,23 +780,36 @@ fn run() -> Result<()> {
     if action == "refresh" && prior["phase"] != "installed" {
         return Err("RC2 migration is no longer selected".into());
     }
+    use doroshell_setup::appearance_upgrade::{self, Action};
+    let exe = env::current_exe()?;
+    let bin = exe.parent().ok_or("Missing migration binary directory")?;
+    let removing = action == "undo" || action == "recover" && prior["phase"] == "undoing";
+    let stage = matches!(action, "apply" | "refresh")
+        || action == "recover" && !prior.is_null() && !removing;
+    if removing {
+        appearance_upgrade::run(&home, bin, Action::Release)?;
+    }
     if !prior.is_null() && prior["phase"] != "installed" {
         if action != "recover" {
             return Err("Interrupted migration: use --recover".into());
         }
-        pending(&home, prior)
+        pending(&home, prior)?;
     } else if action != "recover" {
-        plan(&home, action, prior)
+        plan(&home, action, prior)?;
     } else if prior["phase"] == "installed" {
+        if prior["wm"] == true && path(&home, WM)?.try_exists()? {
+            wm_action(&home, "--recover", false)?;
+        }
         for (scope, owned) in registrations(&home, prior["files"].as_object().unwrap(), true)? {
             if owned {
                 registration(&home, scope, "recover")?;
             }
         }
-        Ok(())
-    } else {
-        Ok(())
     }
+    if stage {
+        appearance_upgrade::run(&home, bin, Action::Stage)?;
+    }
+    Ok(())
 }
 fn main() {
     if let Err(err) = run() {

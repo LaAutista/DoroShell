@@ -160,6 +160,14 @@ pub fn entries(scope: &str) -> Result<Vec<Entry>> {
         }],
         "desktop" => vec![ent(DESKTOP, "doroshell-desktop", "", "", "", ""), DISPLAY],
         "display-restore" => vec![DISPLAY],
+        crate::appearance_upgrade::SCOPE => vec![ent(
+            crate::appearance_upgrade::ENTRY,
+            "doroshell-setup",
+            "Apply saved application appearance",
+            "",
+            "",
+            " --appearance-login",
+        )],
         "migration-update" => vec![ent(
             UPDATE_COMMAND,
             "doroshell-maintenance",
@@ -764,8 +772,19 @@ pub fn desired(
     workspace: bool,
 ) -> Result<Value> {
     let mode = original["mode"].as_u64().unwrap_or(0o644) as u32;
+    if entry.name == crate::appearance_upgrade::ENTRY && original != &absent() {
+        return Err("Preserving existing appearance autostart".into());
+    }
     if entry.name == WM_LAUNCHER {
-        return Ok(present(b"#!/bin/sh\nexec xfwm4 --compositor=off\n", 0o755));
+        // GTK reads Xft.dpi at startup. Bound the optional X round trip so a failed
+        // display helper cannot keep LXQt from starting its window manager.
+        let display = bin.join("doroshell-display");
+        let display = display
+            .to_str()
+            .ok_or("Unrepresentable display helper path")?
+            .replace('\'', "'\\''");
+        let launcher = format!("#!/bin/sh\n/usr/bin/timeout --kill-after=1 2 '{display}' restore-dpi >&2\nexec xfwm4 --compositor=off\n");
+        return Ok(present(launcher.as_bytes(), 0o755));
     }
     if entry.name == SESSION {
         return Ok(present(

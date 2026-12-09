@@ -529,7 +529,7 @@ mod tests {
     #[test]
     fn laptop_missing_xfwm4_and_network_tools() {
         let mut f = Fixture::new("laptop");
-        f.missing = vec!["xfwm4", "xfconf", "networkmanager", "nm-connection-editor", "ark"];
+        f.missing = vec!["xfwm4", "xfconf", "networkmanager", "network-manager-applet", "ark"];
         f.tools = vec!["pacman", "xprop", "cargo", "rustc"];
         f.wm = "Openbox";
         f.write("root/sys/class/net/wlan0/wireless/x", "");
@@ -545,8 +545,8 @@ mod tests {
         assert_eq!(status(&r, "network-service"), Status::Unavailable);
         assert_eq!(status(&r, "compositor"), Status::Unavailable);
         assert_eq!((r.wifi_adapters, status(&r, "build-tools")), (1, Status::Ok));
-        assert_eq!(r.missing_packages(), ["xfwm4", "xfconf", "ark", "networkmanager", "nm-connection-editor"]);
-        assert!(r.to_text().contains("sudo pacman -S --needed xfwm4 xfconf ark networkmanager nm-connection-editor"));
+        assert_eq!(r.missing_packages(), ["xfwm4", "xfconf", "ark", "networkmanager", "network-manager-applet"]);
+        assert!(r.to_text().contains("sudo pacman -S --needed xfwm4 xfconf ark networkmanager network-manager-applet"));
         assert!(!r.to_text().to_lowercase().contains("install openbox"));
     }
 

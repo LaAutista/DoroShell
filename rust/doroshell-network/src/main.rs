@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! DoroShell Wi-Fi & Network chooser. A second start presents the window that is already open.
+//! DoroShell Wi-Fi & Network chooser, and with `--center` the Network and Sharing Center. A second
+//! start presents the window it asks for in the process that is already running.
+mod center;
 mod chooser;
 #[cfg(test)]
 mod fake;
+mod ip;
 mod model;
 mod nm;
 
@@ -37,25 +40,26 @@ fn ini_value(text: &str, section: &str, key: &str) -> Option<String> {
     None
 }
 
-/// Base, window, ink, edge and selection colours of a DoroShell theme.
-fn palette(name: &str) -> [u32; 5] {
+/// Base, window, ink, edge, selection and accent colours of a DoroShell theme.
+fn palette(name: &str) -> [u32; 6] {
     match name {
-        "polar" => [0xf4fbff, 0xdceef9, 0x14324a, 0x7aa7c5, 0xa8d5f4],
-        "heretic" => [0x181818, 0x221a1a, 0xf2f2f2, 0x8b0000, 0xb91c1c],
-        "spring" => [0xfffdf0, 0xe6edd0, 0x243b23, 0x849b64, 0xc0d89c],
-        _ => [0xfff5fb, 0xf4dce9, 0x351329, 0xb9799e, 0xedafd2],
+        "polar" => [0xf4fbff, 0xdceef9, 0x14324a, 0x7aa7c5, 0xa8d5f4, 0x28618d],
+        "heretic" => [0x181818, 0x221a1a, 0xf2f2f2, 0x8b0000, 0xb91c1c, 0xef4444],
+        "spring" => [0xfffdf0, 0xe6edd0, 0x243b23, 0x849b64, 0xc0d89c, 0x466e37],
+        _ => [0xfff5fb, 0xf4dce9, 0x351329, 0xb9799e, 0xedafd2, 0x934369],
     }
 }
 
 fn style(theme: Theme) {
     let text = std::fs::read_to_string(home(".config/doroshell/theme.conf")).unwrap_or_default();
-    let [base, window, ink, edge, selection] =
+    let [base, window, ink, edge, selection, accent] =
         palette(&ini_value(&text, "Theme", "name").unwrap_or_default()).map(|rgb| slint::Color::from_argb_encoded(0xff00_0000 | rgb));
     theme.set_base(base);
     theme.set_window(window);
     theme.set_ink(ink);
     theme.set_edge(edge);
     theme.set_selection(selection);
+    theme.set_accent(accent);
 }
 
 /// A themed icon from the LXQt icon theme, empty when the theme has none.
@@ -71,15 +75,16 @@ fn bus_call(bus: &gio::DBusConnection, name: &str, path: &str, interface: &str, 
     bus.call_sync(Some(name), path, interface, method, body.as_ref(), None, gio::DBusCallFlags::NONE, 5000, gio::Cancellable::NONE)
 }
 
-/// Claims the single-instance name. `Some(code)`: another chooser was asked to show itself.
-fn single_instance(bus: &gio::DBusConnection) -> Option<ExitCode> {
+/// Claims the single-instance name. `Some(code)`: the running instance was asked to show the
+/// window, through `method` ("Present" for the chooser, "Center").
+fn single_instance(bus: &gio::DBusConnection, method: &str) -> Option<ExitCode> {
     const DO_NOT_QUEUE: u32 = 4;
     let reply = bus_call(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName", Some((SERVICE, DO_NOT_QUEUE).to_variant()));
     // 1: now the owner, 4: already the owner.
     if matches!(reply.ok()?.child_value(0).get::<u32>(), Some(1 | 4)) {
         return None;
     }
-    Some(match bus_call(bus, SERVICE, OBJECT, SERVICE, "Present", None) {
+    Some(match bus_call(bus, SERVICE, OBJECT, SERVICE, method, None) {
         Ok(_) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("Unable to open the running network chooser: {}", error.message());
@@ -97,13 +102,23 @@ fn present(ui: &Network) {
 }
 
 fn main() -> ExitCode {
+    let method = if std::env::args().skip(1).any(|arg| arg == "--center") { "Center" } else { "Present" };
     // Software rendering: no GL context to create, and no dependence on a GPU or compositor.
-    if let Err(error) = slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select() {
+    let backend = slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into());
+    // Dialogs get the dialog window type, so the window manager draws them as dialogs.
+    let backend = backend.with_winit_window_attributes_hook(|attributes| {
+        use slint::winit_030::winit::platform::x11::{WindowAttributesExtX11, WindowType};
+        match center::DIALOG.with(std::cell::Cell::get) {
+            true => attributes.with_x11_window_type(vec![WindowType::Dialog]),
+            false => attributes,
+        }
+    });
+    if let Err(error) = backend.select() {
         eprintln!("doroshell-network: {error}");
         return ExitCode::FAILURE;
     }
     let session = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok();
-    if let Some(code) = session.as_ref().and_then(single_instance) {
+    if let Some(code) = session.as_ref().and_then(|bus| single_instance(bus, method)) {
         return code;
     }
     let system = match gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE) {
@@ -122,37 +137,62 @@ fn main() -> ExitCode {
     style(ui.global::<Theme>());
     ui.set_window_icon(themed_icon("network-workgroup"));
     ui.set_wire_icon(themed_icon("video-display"));
-    let network = nm::Nm::new(system);
+    let network = nm::Nm::new(system.clone());
+    let center = center::Center::new(nm::Nm::new(system), {
+        let weak = ui.as_weak();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                present(&ui);
+            }
+        }
+    });
     // One queued refresh at a time, however many signals arrive.
-    let (queued, weak) = (Arc::new(AtomicBool::new(false)), ui.as_weak());
+    let (queued, weak, center_window) = (Arc::new(AtomicBool::new(false)), ui.as_weak(), center.window().as_weak());
     network.watch(move || {
         if !queued.swap(true, Ordering::SeqCst) {
-            let queued = queued.clone();
+            let (queued, center_window) = (queued.clone(), center_window.clone());
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 queued.store(false, Ordering::SeqCst);
                 ui.invoke_refresh();
+                if let Some(center) = center_window.upgrade() {
+                    center.invoke_refresh();
+                }
             });
         }
     });
-    let _chooser = chooser::Chooser::new(&ui, network);
+    let _chooser = chooser::Chooser::new(&ui, network, {
+        let center = center.clone();
+        move |profile| center.show(profile)
+    });
 
     if let Some(bus) = &session {
         bus.set_exit_on_close(false);
-        let weak = ui.as_weak();
+        let (weak, center_window) = (ui.as_weak(), center.window().as_weak());
         bus.add_filter(move |bus, message, incoming| {
+            let member = message.member();
             let ours = incoming
                 && message.message_type() == gio::DBusMessageType::MethodCall
                 && message.path().as_deref() == Some(OBJECT)
-                && message.member().as_deref() == Some("Present");
+                && matches!(member.as_deref(), Some("Present" | "Center"));
             if !ours {
                 return Some(message.clone());
             }
             let _ = bus.send_message(&message.new_method_reply(), gio::DBusSendMessageFlags::NONE);
-            let _ = weak.upgrade_in_event_loop(|ui| present(&ui));
+            if member.as_deref() == Some("Center") {
+                let _ = center_window.upgrade_in_event_loop(|center| center.invoke_show_center());
+            } else {
+                let _ = weak.upgrade_in_event_loop(|ui| present(&ui));
+            }
             None
         });
     }
-    match ui.run() {
+    if method == "Center" {
+        center.show(None);
+    } else {
+        present(&ui);
+    }
+    // Runs until the last window closes.
+    match slint::run_event_loop() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("doroshell-network: {error}");
@@ -237,7 +277,11 @@ mod tests {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
         slint::platform::set_platform(Box::new(Headless(window.clone()))).unwrap();
         let ui = Network::new().unwrap();
-        let chooser = chooser::Chooser::new(&ui, nm::Nm::new(fake::connect(&bus.address)));
+        let centers = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let chooser = chooser::Chooser::new(&ui, nm::Nm::new(fake::connect(&bus.address)), {
+            let centers = centers.clone();
+            move |profile| centers.borrow_mut().push(profile)
+        });
         ui.show().unwrap();
         window.set_size(slint::PhysicalSize::new(455, 450));
         let wifi = |index: usize| ui.get_wifi().row_data(index).unwrap();
@@ -386,6 +430,23 @@ mod tests {
         save(&window, "hidden.png");
         ui.invoke_dialog_accept();
         assert!(fake().profiles.values().any(|p| model::text(p, "connection", "id") == "Attic" && p["802-11-wireless"]["hidden"].get() == Some(true)));
+
+        // Advanced settings opens the Network and Sharing Center, not nm-connection-editor.
+        ui.invoke_advanced();
+        assert_eq!(*centers.borrow(), [None]);
+        // A saved profile the password prompt cannot rewrite opens its properties there instead.
+        let enterprise = {
+            let mut settings = model::wifi_profile(b"Home", "wpa-psk", false).unwrap();
+            settings.insert("802-1x".into(), Default::default());
+            fake().add_profile(&wlan, settings)
+        };
+        chooser.refresh();
+        let home = (0..ui.get_wifi().row_count()).find(|i| wifi(*i).text.starts_with("Home")).unwrap();
+        ui.invoke_menu_wifi(home as i32, 20.0, 150.0);
+        assert_eq!(menu()[1], "Change password…");
+        ui.invoke_menu_pick(1);
+        assert_eq!(centers.borrow().last().unwrap().as_deref(), Some(enterprise.as_str()));
+        assert!(ui.get_feedback().contains("Network and Sharing Center"));
 
         // Escape closes a prompt without acting; NetworkManager going away empties the lists.
         ui.invoke_hidden();

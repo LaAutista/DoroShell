@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use crate::{catalog::*, record::*};
+use doroshell_setup::appearance_upgrade::{self, Action};
 use doroshell_setup::files::*;
 use serde_json::Value;
 use std::{
@@ -307,7 +308,7 @@ impl Core<'_> {
             }
             self.step(j, n, false)?;
         }
-        Ok(())
+        appearance_upgrade::run(self.home, self.bin, Action::Stage)
     }
     fn partial(&self, j: &mut Receipt, file: &Path, req: &[String]) -> Result<()> {
         let mut req = req.to_vec();
@@ -352,6 +353,9 @@ impl Core<'_> {
             j.save(file)?;
         }
         let detail = j.subset.as_ref().unwrap().clone();
+        if p.undo.iter().any(|&i| j.steps[i] == "theme") {
+            appearance_upgrade::run(self.home, self.bin, Action::Release)?;
+        }
         let actions = [p.undo.as_slice(), p.reapply.as_slice()].concat();
         if detail.progress > actions.len() {
             return Err("Invalid pending partial removal".into());
@@ -496,6 +500,7 @@ impl Core<'_> {
                 j.save(&file)?;
             }
             "remove" => {
+                appearance_upgrade::run(self.home, self.bin, Action::Release)?;
                 while j.next > 0 {
                     self.step(&j, j.next - 1, true)?;
                     j.next -= 1;

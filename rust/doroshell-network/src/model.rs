@@ -29,6 +29,15 @@ pub struct Ap {
     pub strength: u8,
 }
 
+/// Addresses a device holds now (IP4Config / IP6Config), for the Status dialog.
+#[derive(Clone, Debug, Default)]
+pub struct IpInfo {
+    /// Address and prefix length.
+    pub addresses: Vec<(String, u32)>,
+    pub gateway: String,
+    pub dns: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Device {
     pub path: String,
@@ -42,6 +51,17 @@ pub struct Device {
     pub active_ap: Option<String>,
     pub available: Vec<String>,
     pub aps: Vec<Ap>,
+    pub driver: String,
+    pub hw: String,
+    /// Device.Autoconnect: false after "Disable this network device".
+    pub autoconnect: bool,
+    /// NMConnectivityState of each address family.
+    pub ip4_connectivity: u32,
+    pub ip6_connectivity: u32,
+    /// Link speed in kbit/s: Ethernet's Speed or Wi-Fi's Bitrate.
+    pub bitrate: u32,
+    pub ip4: IpInfo,
+    pub ip6: IpInfo,
 }
 
 #[derive(Clone, Debug)]
@@ -62,6 +82,10 @@ pub struct Snapshot {
     pub running: bool,
     pub wireless: bool,
     pub hardware: bool,
+    /// NMConnectivityState of the whole system.
+    pub connectivity: u32,
+    /// The active connection that holds the default route.
+    pub primary: Option<String>,
     pub devices: Vec<Device>,
     pub profiles: HashMap<String, Profile>,
     pub actives: HashMap<String, Active>,

@@ -75,7 +75,12 @@ pub fn remember(vsync: Option<&Value>, rate: Option<(&str, &Value)>) -> Result<(
 }
 
 pub fn scale() -> i64 {
-    load().get("scale").and_then(Value::as_i64).filter(|percent| SCALES.contains(percent)).unwrap_or(100)
+    explicit_scale(&load()).unwrap_or(100)
+}
+
+/// The scale the user saved, if it is one this program offers; None when unset or invalid.
+pub fn explicit_scale(saved: &Map<String, Value>) -> Option<i64> {
+    saved.get("scale").and_then(Value::as_i64).filter(|percent| SCALES.contains(percent))
 }
 
 /// The [Environment] lines for a scale. Xft.dpi carries the scale for every toolkit that reads it;
@@ -202,10 +207,8 @@ fn ours(name: &str) -> bool {
 /// The DoroShell frame pixmaps are drawn at the saved scale, so the theme program draws them again.
 pub fn redraw_frame() -> Result<(), String> {
     let theme = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("doroshell-theme");
-    let status = Command::new(&theme).arg("--status").stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| format!("Cannot run {}: {e}", theme.display()))?;
-    let status: Value = serde_json::from_slice(&status.stdout).unwrap_or_default();
-    let Some(preset) = status["preset"].as_str().filter(|_| status["managed"] == true && status["pending"] == false) else { return Ok(()) };
-    let out = Command::new(&theme).args(["--apply", preset]).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
+    // --frame does nothing unless DoroShell manages the theme, and leaves the application appearance alone.
+    let out = Command::new(&theme).arg("--frame").stdin(Stdio::null()).output().map_err(|e| format!("Cannot run {}: {e}", theme.display()))?;
     if out.status.success() {
         Ok(())
     } else {
@@ -265,6 +268,16 @@ mod tests {
         assert_eq!(with_environment(&scaled, 100), "[General]\n__userfile__=true\n\n[Environment]\nGTK_CSD=0\n\n[Mouse]\ncursor_size=30\n", "100% removes only our variables");
         assert_eq!(with_environment("[General]\na=1\n", 150), "[General]\na=1\n\n[Environment]\nQT_FONT_DPI=144\n");
         assert_eq!(with_environment("", 100), "\n");
+    }
+
+    #[test]
+    fn only_a_valid_saved_scale_is_explicit() {
+        let saved = |text: &str| serde_json::from_str::<Map<String, Value>>(text).unwrap();
+        assert_eq!(explicit_scale(&saved(r#"{"scale":100}"#)), Some(100));
+        assert_eq!(explicit_scale(&saved(r#"{"scale":175,"vsync":true}"#)), Some(175));
+        for unset in [r#"{}"#, r#"{"scale":110}"#, r#"{"scale":"150"}"#, r#"{"scale":400}"#] {
+            assert_eq!(explicit_scale(&saved(unset)), None, "{unset}");
+        }
     }
 
     #[test]

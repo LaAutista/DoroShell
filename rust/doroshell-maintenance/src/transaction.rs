@@ -435,6 +435,7 @@ fn base_transaction(
 
 const SESSION: &str = ".doroshell-rust-session-v1";
 const DISPLAY_RESTORE: &str = ".doroshell-display-restore-v1";
+const APPEARANCE: &str = ".doroshell-appearance-upgrade-v1";
 const FOLDERS: &str = ".doroshell-folder-defaults-v1";
 const THEME: &str = ".doroshell-rust-theme-v1";
 fn marked(runtime: &Path, name: &str) -> Result<bool> {
@@ -513,6 +514,7 @@ fn cancel_stage(root: &Path, p: &Change, o: &Options) -> Result<()> {
     if restore_commands
         || downgrade(&current, &staged, SESSION)?
         || downgrade(&current, &staged, DISPLAY_RESTORE)?
+        || downgrade(&current, &staged, APPEARANCE)?
         || downgrade(&current, &staged, FOLDERS)?
     {
         deploy(&current, o, "recover", p.legacy)?;
@@ -616,6 +618,9 @@ pub(super) fn resume(root: &Path, options: &Options) -> Result<()> {
             switch_workspace(&current, &next, &o, "--prepare-session")?;
         }
         if p.previous != "none" {
+            if downgrade(&current, &next, APPEARANCE)? {
+                run(&mut setup(&current, &o, "--release-appearance"))?;
+            }
             if downgrade(&current, &next, FOLDERS)?
                 && o.home
                     .join(".local/state/doroshell-native/modules/file-manager.json")
