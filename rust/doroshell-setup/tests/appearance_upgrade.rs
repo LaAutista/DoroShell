@@ -117,15 +117,17 @@ fn unmanaged_themes_and_existing_appearance_records_are_untouched() -> Result<()
     h.stage()?;
     assert!(!h.root().join(RECEIPT).exists());
     h.put(THEME, "{}")?;
-    for key in [
-        ".config/gtk-3.0/settings.ini",
-        ".config/gtk-4.0/settings.ini",
-        "colorScheme",
-    ] {
-        h.put(PREFS, &format!(r#"{{"apps":"dark","{key}":{{}}}}"#))?;
+    for done in [r#"{"apps":"dark","colorScheme":{}}"#, r#"{"apps":"light"}"#] {
+        h.put(PREFS, done)?;
         h.stage()?;
         assert!(!h.root().join(RECEIPT).exists());
     }
+    // Dark mode that could not set the colour scheme left only GTK records: it is still queued.
+    h.put(PREFS, r#"{"apps":"dark",".config/gtk-3.0/settings.ini":{}}"#)?;
+    h.stage()?;
+    assert!(h.root().join(RECEIPT).exists());
+    h.release()?;
+    assert!(!h.root().join(RECEIPT).exists());
     fs::remove_file(h.root().join(PREFS))?;
     h.stage()?;
     h.put(

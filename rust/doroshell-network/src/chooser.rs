@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! The chooser window's behaviour: what each row shows and what each action asks of NetworkManager.
-use crate::model::{self, Settings, Snapshot, Target};
+use crate::model::{self, ProfileId, Settings, Snapshot, Target};
 use crate::nm::Nm;
 use crate::{MenuEntry, Network, WifiRow, WireRow};
 use gio::glib::prelude::*;
@@ -17,14 +17,14 @@ enum Activation {
 
 enum MenuAction {
     Default { t: Target, original: Option<String>, active: bool },
-    Profile { t: Target, path: String, version: u64, forget: bool },
+    Profile { t: Target, id: ProfileId, forget: bool },
 }
 
 /// What the open prompt will do when accepted.
 enum Pending {
     Join { t: Target, settings: Settings, key: String },
-    Change { t: Target, path: String, version: u64, settings: Settings, key: String },
-    Forget { t: Target, path: String, version: u64, active: Option<String>, was_active: bool },
+    Change { t: Target, id: ProfileId, settings: Settings, key: String },
+    Forget { t: Target, id: ProfileId, active: Option<String>, was_active: bool },
     Hotspot { t: Target },
     Hidden,
 }
@@ -53,7 +53,7 @@ pub struct Chooser {
     nm: Nm,
     state: RefCell<State>,
     // Opens the Network and Sharing Center, on a saved profile's properties when given one.
-    center: Box<dyn Fn(Option<String>)>,
+    center: Box<dyn Fn(Option<ProfileId>)>,
 }
 
 const HIDDEN_KEYS: [&str; 3] = ["open", "wpa-psk", "sae"];
@@ -91,8 +91,8 @@ fn profile_label(s: &State, saved: &[&str], path: &str) -> String {
 }
 
 /// The profile is still the one the user was shown: same object, same contents.
-fn current(s: &State, t: &Target, path: &str, version: u64) -> bool {
-    present(s, t) && s.snap.saved(t).contains(&path) && s.snap.profiles.get(path).is_some_and(|p| p.version == version)
+fn current(s: &State, t: &Target, id: &ProfileId) -> bool {
+    present(s, t) && s.snap.saved(t).contains(&id.path.as_str()) && s.snap.matches(id)
 }
 
 fn set_psk(settings: &mut Settings, secret: &str) {
@@ -111,7 +111,7 @@ fn random_password() -> String {
 }
 
 impl Chooser {
-    pub fn new(ui: &Network, nm: Nm, center: impl Fn(Option<String>) + 'static) -> Rc<Self> {
+    pub fn new(ui: &Network, nm: Nm, center: impl Fn(Option<ProfileId>) + 'static) -> Rc<Self> {
         let chooser = Rc::new(Chooser { ui: ui.as_weak(), nm, state: RefCell::default(), center: Box::new(center) });
         macro_rules! on {
             ($setter:ident, |$this:ident $(, $arg:ident)*| $body:expr) => {{
@@ -160,7 +160,7 @@ impl Chooser {
                             c.default_action(s, ui, &t);
                         }
                     }
-                    MenuAction::Profile { t, path, version, forget } => c.profile_action(s, ui, t, path, version, forget),
+                    MenuAction::Profile { t, id, forget } => c.profile_action(s, ui, t, id, forget),
                 }
             }
         }));
@@ -179,8 +179,7 @@ impl Chooser {
             let Some(t) = s.wifi.get(ui.get_current_wifi() as usize).cloned() else { return };
             let newest = s.snap.newest(&s.snap.saved(&t)).map(String::from);
             if let Some(path) = newest {
-                let version = s.snap.profiles[&path].version;
-                c.profile_action(s, ui, t, path, version, false);
+                if let Some(id) = s.snap.profile_id(&path) { c.profile_action(s, ui, t, id, false); }
             }
         }));
         on!(on_extra, |c, index| c.act(|c, s, ui| match s.extras.get(index as usize) {
@@ -227,10 +226,25 @@ impl Chooser {
     fn act(&self, action: impl FnOnce(&Self, &mut State, &Network)) {
         let Some(ui) = self.ui.upgrade() else { return };
         let mut s = self.state.borrow_mut();
-        s.snap = self.nm.snapshot();
-        action(self, &mut s, &ui);
-        s.snap = self.nm.snapshot();
+        if !self.read_snapshot(&mut s, &ui) {
+            action(self, &mut s, &ui);
+            self.read_snapshot(&mut s, &ui);
+        }
         self.render(&mut s, &ui);
+    }
+
+    fn read_snapshot(&self, s: &mut State, ui: &Network) -> bool {
+        let snap = self.nm.snapshot();
+        let changed = s.snap.owner != snap.owner;
+        if changed {
+            if s.pending.is_some() || !s.menu.is_empty() { stale(ui); }
+            *s = State::default();
+            ui.set_dialog_secret("".into());
+            ui.set_dialog("".into());
+            ui.set_menu_open(false);
+        }
+        s.snap = snap;
+        changed
     }
 
     pub fn refresh(&self) {
@@ -415,9 +429,10 @@ impl Chooser {
             }
             for path in &saved {
                 // Several saved profiles: one entry each, named (Qt showed these as a submenu).
+                let Some(id) = s.snap.profile_id(path) else { continue };
                 let text = if saved.len() > 1 { format!("{title} · {}", profile_label(s, &saved, path)) } else { title.into() };
                 entries.push(MenuEntry { text: text.into(), enabled: true });
-                actions.push(MenuAction::Profile { t: t.clone(), path: path.to_string(), version: s.snap.profiles[*path].version, forget });
+                actions.push(MenuAction::Profile { t: t.clone(), id, forget });
             }
         }
         s.menu = actions;
@@ -491,27 +506,27 @@ impl Chooser {
                     c.activate(s, ui, &t, Activation::New(settings));
                 }
             }
-            Pending::Change { t, path, version, mut settings, .. } => {
-                if !current(s, &t, &path, version) {
+            Pending::Change { t, id, mut settings, .. } => {
+                if !current(s, &t, &id) {
                     return stale(ui);
                 }
                 set_psk(&mut settings, &secret);
-                if let Err(message) = c.nm.update(&path, &settings, version) {
+                if let Err(message) = c.nm.update(&id, &settings) {
                     return ui.set_feedback(message.into());
                 }
-                s.snap = c.nm.snapshot();
-                if !present(s, &t) || !s.snap.saved(&t).contains(&path.as_str()) {
+                if c.read_snapshot(s, ui) { return stale(ui); }
+                if !present(s, &t) || !s.snap.saved(&t).contains(&id.path.as_str()) || s.snap.profile_id(&id.path).is_none_or(|now| now.owner != id.owner || now.uuid != id.uuid) {
                     stale(ui);
                 } else {
-                    c.activate(s, ui, &t, Activation::Saved(path));
+                    c.activate(s, ui, &t, Activation::Saved(id.path));
                 }
             }
-            Pending::Forget { t, path, version, active, was_active } => {
-                let in_use = s.snap.active(&t).and_then(|a| s.snap.actives.get(a)).is_some_and(|a| a.connection == path);
-                if !current(s, &t, &path, version) || in_use != was_active || (was_active && s.snap.active(&t) != active.as_deref()) {
+            Pending::Forget { t, id, active, was_active } => {
+                let in_use = s.snap.active(&t).and_then(|a| s.snap.actives.get(a)).is_some_and(|a| a.connection == id.path);
+                if !current(s, &t, &id) || in_use != was_active || (was_active && s.snap.active(&t) != active.as_deref()) {
                     stale(ui);
                 } else {
-                    c.report(ui, c.nm.delete(&path));
+                    c.report(ui, c.nm.delete(&id));
                 }
             }
             Pending::Hotspot { t } => {
@@ -548,30 +563,30 @@ impl Chooser {
         });
     }
 
-    fn profile_action(&self, s: &mut State, ui: &Network, t: Target, path: String, version: u64, forget: bool) {
-        if !current(s, &t, &path, version) {
+    fn profile_action(&self, s: &mut State, ui: &Network, t: Target, id: ProfileId, forget: bool) {
+        if !current(s, &t, &id) {
             return stale(ui);
         }
         if forget {
             let active = s.snap.active(&t).map(String::from);
-            let was_active = active.as_ref().and_then(|a| s.snap.actives.get(a)).is_some_and(|a| a.connection == path);
-            let mut text = format!("Remove the saved connection “{}” from NetworkManager?", profile_label(s, &s.snap.saved(&t), &path));
+            let was_active = active.as_ref().and_then(|a| s.snap.actives.get(a)).is_some_and(|a| a.connection == id.path);
+            let mut text = format!("Remove the saved connection “{}” from NetworkManager?", profile_label(s, &s.snap.saved(&t), &id.path));
             if was_active {
                 text += " This connection is currently active.";
             }
-            s.pending = Some(Pending::Forget { t, path, version, active, was_active });
+            s.pending = Some(Pending::Forget { t, id, active, was_active });
             return Self::prompt(ui, "forget", "Forget saved network?", "", &text, "", "Forget");
         }
-        let profile = &s.snap.profiles[&path];
+        let profile = &s.snap.profiles[&id.path];
         if !model::editable_secret(profile) {
             ui.set_feedback("This network's security settings cannot be changed here. Its properties are open in the Network and Sharing Center.".into());
-            return (self.center)(Some(path));
+            return (self.center)(Some(id));
         }
         let settings = profile.settings.clone();
         let key = model::text(&settings, "802-11-wireless-security", "key-mgmt");
         if model::personal(&key) {
-            Self::ask_password(ui, &profile_id(s, &path), true);
-            s.pending = Some(Pending::Change { t, path, version, settings, key });
+            Self::ask_password(ui, &profile_id(s, &id.path), true);
+            s.pending = Some(Pending::Change { t, id, settings, key });
         }
     }
 

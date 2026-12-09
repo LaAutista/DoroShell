@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Editing a saved network preserves its DNS-over-TLS names and routing settings. You can undo an IPv4 or IPv6 checkbox change before pressing OK, and disabling one Wi-Fi adapter leaves the other adapters connected. The Center reports which priority changes were saved if authorization fails.
+
 When an existing DoroShell theme first gains application appearance support, the next LXQt login applies the saved Dark or Light choice. Later logins and updates preserve personal GTK changes.
 
 Network settings are DoroShell's own, in the Windows 7 style: a Network and Sharing Center with the connection map, Change adapter settings, adapter status and properties, IPv4 and IPv6 properties (automatic or static address and DNS), Manage wireless networks with priorities, and hidden networks. "Advanced settings…" in the Wi-Fi window and DoroShell Settings open it; nm-connection-editor is no longer used. Enterprise (802.1X) and WEP networks are not set up here.

@@ -17,6 +17,8 @@ pub enum Action {
     Release,
 }
 
+/// The saved application appearance is fully in effect: dark has its colour-scheme record (a dark run that
+/// could not set the colour scheme leaves only GTK records, and is retried), light has no records left.
 fn has_records(home: &Path) -> Result<bool> {
     let prefs = read_limit(&path(home, PREFS)?, 16 * 1024 * 1024)?;
     if prefs == absent() {
@@ -26,13 +28,11 @@ fn has_records(home: &Path) -> Result<bool> {
     let map = value
         .as_object()
         .ok_or("Invalid application appearance settings")?;
-    Ok([
-        ".config/gtk-3.0/settings.ini",
-        ".config/gtk-4.0/settings.ini",
-        "colorScheme",
-    ]
-    .iter()
-    .any(|k| map.contains_key(*k)))
+    let records = [".config/gtk-3.0/settings.ini", ".config/gtk-4.0/settings.ini", "colorScheme"];
+    Ok(match map.get("apps").and_then(Value::as_str) {
+        Some("light") => !records.iter().any(|k| map.contains_key(*k)),
+        _ => map.contains_key("colorScheme"),
+    })
 }
 
 fn adopt(home: &Path, bin: &Path) -> Result<()> {
@@ -123,8 +123,7 @@ pub fn run(home: &Path, bin: &Path, action: Action) -> Result<()> {
         }
         adopt(home, bin)?;
     }
-    // Light can legitimately produce no GTK or colour-scheme records. Retain
-    // the completed receipt so subsequent upgrades never enqueue it again.
+    // Retain the completed receipt so subsequent upgrades never enqueue it again.
     let row = &mut job["files"][ENTRY];
     row["previous"] = row["after"].clone();
     row["after"] = absent();

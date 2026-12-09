@@ -172,6 +172,8 @@
     "rust/doroshell-network/src/main.rs",
     "rust/doroshell-network/src/model.rs",
     "rust/doroshell-network/src/nm.rs",
+    "rust/doroshell-network/src/nm_tests.rs",
+    "rust/doroshell-network/tests/private-nm.sh",
     "rust/doroshell-network/ui/center.slint",
     "rust/doroshell-network/ui/common.slint",
     "rust/doroshell-network/ui/network.slint",
@@ -251,8 +253,8 @@
     "wallpaper/dorowallpaper.h",
     "wallpaper/dorowallpapercontrols.h"
   ],
-  "file_count": 250,
-  "source_payload_count": 248,
+  "file_count": 252,
+  "source_payload_count": 250,
   "checks": [
     "Tracked regular UTF-8 source and explicitly hash-catalogued artwork; no executable binaries or symlinks",
     "Payload hashes and complete file inventory checked",

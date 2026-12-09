@@ -2,7 +2,7 @@
 //! Network and Sharing Center: the overview, adapter settings, saved Wi-Fi networks, and the
 //! adapter and protocol dialogs. NetworkManager does the work and asks for authorization itself.
 use crate::ip::{self, Form};
-use crate::model::{self, Device, Settings, Snapshot, Target};
+use crate::model::{self, Device, Group, ProfileId, Settings, Snapshot, Target};
 use crate::nm::Nm;
 use crate::{
     ActiveRow, AdapterProperties, AdapterRow, AdapterStatus, IpAdvanced, IpProperties, ItemRow, Notice, Pair, Quad, SavedRow, SharingCenter,
@@ -11,6 +11,7 @@ use crate::{
 use gio::glib::prelude::*;
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
 use std::rc::{Rc, Weak};
 use std::sync::{Arc, Mutex};
 
@@ -69,11 +70,7 @@ fn hardware(d: &Device) -> String {
 }
 
 fn disabled(snap: &Snapshot, d: &Device) -> bool {
-    if d.wifi {
-        !snap.wireless || !snap.hardware
-    } else {
-        !d.autoconnect && d.active.is_none()
-    }
+    (d.wifi && (!snap.wireless || !snap.hardware)) || (!d.autoconnect && d.active.is_none())
 }
 
 /// The active connection's name, once it is connected.
@@ -93,6 +90,18 @@ fn adapter_state(snap: &Snapshot, d: &Device) -> String {
         "Disconnected" => "Not connected".into(),
         other => other.into(),
     })
+}
+
+fn adapter_iface<'a>(snap: &'a Snapshot, device: &'a str) -> &'a str {
+    snap.device(device).map_or(device, |d| d.iface.as_str())
+}
+
+fn activation(snap: &Snapshot, device: &str, active: &str) -> Result<bool, String> {
+    match snap.actives.get(active).map(|a| a.state) {
+        Some(model::ACTIVE_ACTIVATED) if snap.device(device).and_then(|d| d.active.as_deref()) == Some(active) => Ok(true),
+        Some(0 | model::ACTIVE_ACTIVATING) => Ok(false),
+        _ => Err(format!("{} did not establish this connection.", adapter_iface(snap, device))),
+    }
 }
 
 fn access(state: u32) -> &'static str {
@@ -158,10 +167,11 @@ fn verdict(result: &Result<u32, String>) -> (&'static str, String) {
 /// The adapter dialog and the copy of the profile it edits.
 struct Props {
     window: AdapterProperties,
-    path: String,
-    version: u64,
+    id: ProfileId,
     original: Settings,
     working: Settings,
+    // A disabled family may have been absent, or used a non-default method.
+    toggled: HashMap<&'static str, Option<Group>>,
     validate: bool,
 }
 
@@ -175,8 +185,16 @@ struct Ip {
     metric: i64,
 }
 
+type Connections = Vec<(String, String)>; // (device path, active connection path)
+
+struct CheckResult {
+    owner: String,
+    targets: Connections,
+    outcome: Result<u32, String>,
+}
+
 enum Ask {
-    Forget { path: String, version: u64 },
+    Forget(ProfileId),
 }
 
 #[derive(Default)]
@@ -185,7 +203,7 @@ struct State {
     // Device per active-network row, device per adapter row, profile per saved-network row.
     actives: Vec<String>,
     adapters: Vec<String>,
-    saved: Vec<String>,
+    saved: Vec<ProfileId>,
     status: Option<(AdapterStatus, String)>,
     props: Option<Props>,
     ip: Option<Ip>,
@@ -193,7 +211,8 @@ struct State {
     add: Option<WifiAdd>,
     notice: Option<(Notice, Option<Ask>)>,
     // An activation with new settings that the connectivity check waits for.
-    validating: Option<String>,
+    validating: Option<Connections>,
+    hidden: Option<(String, String, String)>, // network name, device and active connection
 }
 
 pub struct Center {
@@ -203,7 +222,7 @@ pub struct Center {
     chooser: Box<dyn Fn()>,
     state: RefCell<State>,
     // A connectivity result from the checking thread, picked up by the next refresh.
-    checked: Arc<Mutex<Option<Result<u32, String>>>>,
+    checked: Arc<Mutex<VecDeque<CheckResult>>>,
 }
 
 /// Connects a window's callback to a method of the Center, if the Center still exists.
@@ -264,7 +283,7 @@ impl Center {
         on!(c, ui, on_navigated, |c| c.ui.set_feedback("".into()));
         on!(c, ui, on_open_chooser, |c| (c.chooser)());
         on!(c, ui, on_add_network, |c| c.open_add());
-        on!(c, ui, on_troubleshoot, |c| c.start_check());
+        on!(c, ui, on_troubleshoot, |c| c.with(|c, s| c.start_check(&s.snap.owner, Vec::new())));
         on!(c, ui, on_active_status, |c, index| c.with(|c, s| {
             if let Some(device) = s.actives.get(index as usize).cloned() {
                 c.open_status(s, &device);
@@ -289,8 +308,9 @@ impl Center {
         on!(c, ui, on_saved_auto, |c, index, on| c.with(|c, s| c.set_saved_auto(s, index as usize, on)));
         on!(c, ui, on_saved_remove, |c, index| c.with(|c, s| c.ask_forget(s, index as usize)));
         on!(c, ui, on_saved_properties, |c, index| c.with(|c, s| {
-            if let Some(path) = s.saved.get(index as usize).cloned() {
+            if let Some(id) = s.saved.get(index as usize).filter(|id| s.snap.matches(id)) {
                 let device = s.snap.devices.iter().find(|d| d.wifi).map(|d| d.path.clone()).unwrap_or_default();
+                let path = id.path.clone();
                 c.open_props(s, &device, &path);
             }
         }));
@@ -309,19 +329,20 @@ impl Center {
     }
 
     /// Shows the Center; with a saved Wi-Fi profile, its properties on the wireless page.
-    pub fn show(&self, profile: Option<String>) {
+    pub fn show(&self, profile: Option<ProfileId>) {
         let _ = self.ui.show();
         raise(self.ui.window());
         self.refresh();
-        let Some(path) = profile else { return };
+        let Some(profile) = profile else { return };
         self.ui.set_page("wireless".into());
         self.with(|c, s| {
-            if let Some(index) = s.saved.iter().position(|p| *p == path) {
+            if !s.snap.matches(&profile) { return c.ui.set_feedback("The network changed. Choose it again.".into()); }
+            if let Some(index) = s.saved.iter().position(|p| *p == profile) {
                 c.ui.set_current_saved(index as i32);
             }
             if !c.ui.get_blocked() {
                 let device = s.snap.devices.iter().find(|d| d.wifi).map(|d| d.path.clone()).unwrap_or_default();
-                c.open_props(s, &device, &path);
+                c.open_props(s, &device, &profile.path);
             }
         });
     }
@@ -329,10 +350,26 @@ impl Center {
     /// Runs an action against fresh NetworkManager state, then redraws from what it left.
     fn with(&self, action: impl FnOnce(&Self, &mut State)) {
         let mut s = self.state.borrow_mut();
-        s.snap = self.nm.snapshot();
-        action(self, &mut s);
-        s.snap = self.nm.snapshot();
+        if !self.read_snapshot(&mut s) {
+            action(self, &mut s);
+            self.read_snapshot(&mut s);
+        }
         self.render(&mut s);
+    }
+
+    fn read_snapshot(&self, s: &mut State) -> bool {
+        let snap = self.nm.snapshot();
+        let changed = snap.owner != s.snap.owner;
+        if changed {
+            if !s.snap.owner.is_empty() { self.ui.set_feedback("NetworkManager restarted or disconnected. Choose the network again.".into()); }
+            Self::close_props_in(s);
+            if let Some((window, _)) = s.status.take() { let _ = window.hide(); }
+            if let Some(window) = s.add.take() { let _ = window.hide(); }
+            if let Some((window, _)) = s.notice.take() { let _ = window.hide(); }
+            *s = State::default();
+        }
+        s.snap = snap;
+        changed
     }
 
     pub fn refresh(&self) {
@@ -340,25 +377,53 @@ impl Center {
             return;
         }
         self.with(|c, s| {
-            if let Some(active) = s.validating.clone() {
-                match s.snap.actives.get(&active).map(|a| a.state) {
-                    Some(model::ACTIVE_ACTIVATED) => {
-                        s.validating = None;
-                        c.start_check();
-                    }
-                    Some(model::ACTIVE_DEACTIVATED) | None => {
+            if let Some((name, device, active)) = &s.hidden {
+                let message = match activation(&s.snap, device, active) {
+                    Ok(true) => Some(format!("Connected to “{name}”.")),
+                    Err(reason) => Some(format!("Could not connect to “{name}”. {reason}")),
+                    Ok(false) => None,
+                };
+                if let Some(message) = message { s.hidden = None; c.ui.set_feedback(message.into()); }
+            }
+            if s.notice.is_some() { return; }
+            if let Some(targets) = &s.validating {
+                let states: Result<Vec<_>, _> = targets.iter().map(|(device, active)| activation(&s.snap, device, active)).collect();
+                match states {
+                    Ok(ready) if ready.iter().all(|r| *r) => c.start_check(&s.snap.owner, s.validating.take().unwrap()),
+                    Err(reason) => {
                         s.validating = None;
                         c.ui.set_feedback("".into());
-                        c.notice(s, "Could not reconnect", "The connection did not come back with the new settings. Check them in the adapter's properties.", None);
+                        return c.notice(s, "Could not reconnect", &reason, None);
                     }
-                    Some(_) => {}
+                    _ => {}
                 }
             }
-            let result = c.checked.lock().unwrap().take();
-            if let Some(result) = result {
+            let result = {
+                let mut checks = c.checked.lock().unwrap();
+                checks.retain(|r| r.owner == s.snap.owner);
+                checks.pop_front()
+            };
+            if let Some(check) = result {
                 c.ui.set_feedback("".into());
-                let (heading, text) = verdict(&result);
-                c.notice(s, heading, &text, None);
+                if check.targets.is_empty() || check.outcome.is_err() {
+                    let (heading, text) = verdict(&check.outcome);
+                    c.notice(s, heading, &text, None);
+                } else {
+                    let mut details = Vec::new();
+                    let mut heading = "Connection check";
+                    for (device, active) in &check.targets {
+                        match activation(&s.snap, device, active) {
+                            Ok(true) => {
+                                let d = s.snap.device(device).unwrap();
+                                let level = d.ip4_connectivity.max(d.ip6_connectivity);
+                                if check.targets.len() == 1 { heading = verdict(&Ok(level)).0; }
+                                details.push(format!("{} — {}", d.iface, access(level)));
+                            }
+                            _ => { heading = "Connection changed"; details.push(format!("{} disconnected during the check.", adapter_iface(&s.snap, device))); }
+                        }
+                    }
+                    c.notice(s, heading, &details.join("\n"), None);
+                }
             }
         });
     }
@@ -406,10 +471,10 @@ impl Center {
 
         // Saved Wi-Fi networks in the order NetworkManager tries them: priority, then last use.
         let mut saved: Vec<&String> =
-            snap.profiles.iter().filter(|(_, p)| model::text(&p.settings, "connection", "type") == "802-11-wireless").map(|(path, _)| path).collect();
+            snap.profiles.iter().filter(|(path, p)| snap.profile_id(path).is_some() && model::text(&p.settings, "connection", "type") == "802-11-wireless").map(|(path, _)| path).collect();
         let stamp = |path: &String| setting::<u64>(&snap.profiles[path].settings, "connection", "timestamp").unwrap_or(0);
         let id = |path: &String| model::text(&snap.profiles[path].settings, "connection", "id");
-        saved.sort_by_key(|path| (std::cmp::Reverse(priority(&snap.profiles[*path].settings)), std::cmp::Reverse(stamp(path)), id(path)));
+        saved.sort_by_key(|path| (std::cmp::Reverse(priority(&snap.profiles[*path].settings)), std::cmp::Reverse(stamp(path)), id(path), (*path).clone()));
         let saved_rows: Vec<SavedRow> = saved
             .iter()
             .map(|path| {
@@ -424,8 +489,8 @@ impl Center {
             })
             .collect();
         let previous = s.saved.get(ui.get_current_saved() as usize).cloned();
-        let saved: Vec<String> = saved.into_iter().cloned().collect();
-        let current = previous.and_then(|p| saved.iter().position(|row| *row == p)).map_or(if saved.is_empty() { -1 } else { 0 }, |i| i as i32);
+        let saved: Vec<ProfileId> = saved.into_iter().filter_map(|path| snap.profile_id(path)).collect();
+        let current = previous.and_then(|p| saved.iter().position(|row| row.path == p.path && row.uuid == p.uuid)).map_or(if saved.is_empty() { -1 } else { 0 }, |i| i as i32);
         let adapter = s.adapters.get(ui.get_current_adapter() as usize).cloned();
         let current_adapter = adapter.and_then(|p| adapters.iter().position(|row| *row == p)).map_or(if adapters.is_empty() { -1 } else { 0 }, |i| i as i32);
         ui.set_wifi_name(snap.devices.iter().find(|d| d.wifi).map(|d| adapter_name(snap, d)).unwrap_or_else(|| "Wi-Fi".into()).into());
@@ -483,25 +548,27 @@ impl Center {
         self.with(|c, s| {
             let Some((window, ask)) = s.notice.take() else { return };
             let _ = window.hide();
-            if let (true, Some(Ask::Forget { path, version })) = (accepted, ask) {
-                if s.snap.profiles.get(&path).map(|p| p.version) != Some(version) {
+            if let (true, Some(Ask::Forget(id))) = (accepted, ask) {
+                if !s.snap.matches(&id) {
                     return c.ui.set_feedback("The network changed. Choose it again.".into());
                 }
-                c.report(c.nm.delete(&path));
+                c.report(c.nm.delete(&id));
             }
         });
+        self.refresh();
     }
 
     fn report(&self, result: Result<(), String>) {
         self.ui.set_feedback(result.err().unwrap_or_default().into());
     }
 
-    fn start_check(&self) {
+    fn start_check(&self, owner: &str, targets: Connections) {
+        let owner = owner.to_owned();
         self.ui.set_feedback("Checking the connection…".into());
         let (bus, slot, ui) = (self.nm.bus().clone(), self.checked.clone(), self.ui.as_weak());
         std::thread::spawn(move || {
-            let result = Nm::new(bus).check_connectivity();
-            *slot.lock().unwrap() = Some(result);
+            let outcome = Nm::new(bus).check_connectivity(&owner);
+            slot.lock().unwrap().push_back(CheckResult { owner, targets, outcome });
             let _ = ui.upgrade_in_event_loop(|ui| ui.invoke_refresh());
         });
     }
@@ -509,14 +576,13 @@ impl Center {
     fn toggle(&self, s: &mut State, device: &str) {
         let Some(d) = s.snap.device(device) else { return };
         let off = disabled(&s.snap, d);
-        let result = if d.wifi {
-            self.nm.set_wireless(off)
-        } else if off {
-            // NetworkManager connects the adapter again by itself once it may.
-            self.nm.set_autoconnect(device, true)
+        let result = if d.wifi && (!s.snap.hardware || !s.snap.wireless) {
+            Err("Wi-Fi is turned off. Turn it on in Wi-Fi & Network first.".into())
+        } else if !off && d.active.is_some() {
+            // Disconnect also blocks automatic reconnection on this device.
+            self.nm.disconnect(device)
         } else {
-            let active = d.active.is_some();
-            self.nm.set_autoconnect(device, false).and_then(|()| if active { self.nm.disconnect(device) } else { Ok(()) })
+            self.nm.set_autoconnect(device, off)
         };
         self.report(result);
     }
@@ -623,12 +689,11 @@ impl Center {
     }
 
     fn open_props(&self, s: &mut State, device: &str, path: &str) {
-        if s.props.is_some() {
-            return;
-        }
-        let Some(profile) = s.snap.profiles.get(path).cloned() else {
+        if s.props.is_some() { return; }
+        let Some(id) = s.snap.profile_id(path) else {
             return self.ui.set_feedback("The network changed. Choose it again.".into());
         };
+        let profile = s.snap.profiles[path].clone();
         let d = s.snap.device(device);
         let window = dialog!(AdapterProperties);
         let wifi = d.map_or(true, |d| d.wifi);
@@ -636,8 +701,8 @@ impl Center {
         window.set_window_icon(crate::themed_icon("preferences-system-network"));
         window.set_device_icon(crate::themed_icon(if wifi { "network-wireless" } else { "network-wired" }));
         window.set_device(d.map_or("No Wi-Fi adapter".into(), hardware).into());
-        let id = model::text(&profile.settings, "connection", "id");
-        window.set_profile(format!("These settings belong to the saved connection “{id}”.").into());
+        let name = model::text(&profile.settings, "connection", "id");
+        window.set_profile(format!("These settings belong to the saved connection “{name}”.").into());
         on!(self, window, on_toggle_item, |c, index, on| c.toggle_item(index == 1, on));
         on!(self, window, on_item_properties, |c, index| c.open_ip(index == 1));
         on!(self, window, on_ok, |c| c.props_ok());
@@ -648,10 +713,10 @@ impl Center {
         raise(window.window());
         s.props = Some(Props {
             window,
-            path: path.into(),
-            version: profile.version,
+            id,
             original: profile.settings.clone(),
             working: profile.settings,
+            toggled: Default::default(),
             validate: false,
         });
         self.block(s);
@@ -667,7 +732,18 @@ impl Center {
     fn toggle_item(&self, v6: bool, on: bool) {
         let mut s = self.state.borrow_mut();
         if let Some(p) = s.props.as_mut() {
-            ip::set_enabled(&mut p.working, v6, on);
+            let family = ip::group(v6);
+            if ip::enabled(&p.working, v6) == on {
+                return;
+            }
+            if let Some(previous) = p.toggled.insert(family, p.working.get(family).cloned()) {
+                match previous {
+                    Some(group) => { p.working.insert(family.into(), group); }
+                    None => { p.working.remove(family); }
+                }
+            } else {
+                ip::set_enabled(&mut p.working, v6, on);
+            }
             Self::fill_items(&p.window, &p.working);
         }
     }
@@ -682,13 +758,14 @@ impl Center {
     fn props_ok(&self) {
         self.with(|c, s| {
             let Some(p) = s.props.as_ref() else { return };
+            if !s.snap.matches(&p.id) { return p.window.set_error("The saved network changed. Open it again.".into()); }
             let changed = p.working != p.original;
             if changed {
-                if let Err(message) = c.nm.update(&p.path, &p.working, p.version) {
+                if let Err(message) = c.nm.update(&p.id, &p.working) {
                     return p.window.set_error(message.into());
                 }
             }
-            let (path, validate) = (p.path.clone(), p.validate);
+            let (path, validate) = (p.id.path.clone(), p.validate);
             let users: Vec<String> = s
                 .snap
                 .devices
@@ -696,25 +773,27 @@ impl Center {
                 .filter(|d| d.active.as_ref().and_then(|a| s.snap.actives.get(a)).is_some_and(|a| a.connection == path))
                 .map(|d| d.path.clone())
                 .collect();
-            let mut reconnecting = None;
-            if changed {
-                // Reactivating applies the new settings to a connection that is up.
-                for device in &users {
-                    match c.nm.activate(&path, &Target { device: device.clone(), ap: None }) {
-                        Ok(active) => reconnecting = Some(active),
-                        Err(message) => c.ui.set_feedback(message.into()),
-                    }
+            let mut targets = Vec::new();
+            let mut failures = Vec::new();
+            for device in users {
+                let active = if changed {
+                    c.nm.activate(&path, &Target { device: device.clone(), ap: None })
+                } else {
+                    Ok(s.snap.device(&device).unwrap().active.clone().unwrap())
+                };
+                match active {
+                    Ok(active) => targets.push((device, active)),
+                    Err(message) => failures.push(format!("{} — {message}", adapter_iface(&s.snap, &device))),
                 }
             }
             Self::close_props_in(s);
-            if !validate {
-                return;
+            if !failures.is_empty() {
+                return c.notice(s, "Settings saved, reconnect failed", &failures.join("\n"), None);
             }
-            if let Some(active) = reconnecting {
+            if !validate { return; }
+            if !targets.is_empty() {
                 c.ui.set_feedback("Checking the connection…".into());
-                s.validating = Some(active);
-            } else if !users.is_empty() {
-                c.start_check();
+                s.validating = Some(targets);
             } else {
                 c.notice(s, "Settings saved", "This connection is not in use, so it could not be checked. NetworkManager applies the settings the next time it connects.", None);
             }
@@ -881,22 +960,34 @@ impl Center {
     }
 
     fn move_saved(&self, s: &mut State, index: usize, step: i32) {
+        if !matches!(step, -1 | 1) { return; }
         let target = index as i64 + step as i64;
         if index >= s.saved.len() || target < 0 || target as usize >= s.saved.len() {
             return;
         }
         let mut order = s.saved.clone();
         order.swap(index, target as usize);
-        let current: Vec<i32> = s.saved.iter().map(|path| priority(&s.snap.profiles[path].settings)).collect();
-        for (path, wanted) in order.iter().zip(ip::ranked(&current)) {
-            let profile = &s.snap.profiles[path];
-            if priority(&profile.settings) == wanted {
-                continue;
-            }
-            let mut settings = profile.settings.clone();
+        if order.iter().any(|id| !s.snap.matches(id)) || order.len() != s.snap.profiles.values()
+            .filter(|p| model::text(&p.settings, "connection", "type") == "802-11-wireless").count() {
+            return self.ui.set_feedback("Saved networks changed. Choose the network again.".into());
+        }
+        let at = index.min(target as usize);
+        let current: Vec<_> = order.iter().map(|id| priority(&s.snap.profiles[&id.path].settings)).collect();
+        // NM breaks ties by last use. Give the moved pair an explicit order relative
+        // to each other and their neighbours, retaining existing ties elsewhere.
+        let gaps: Vec<_> = current.windows(2).enumerate().map(|(i, pair)| {
+            i32::from((at.saturating_sub(1)..=at + 1).contains(&i) || pair[0] > pair[1])
+        }).collect();
+        let Some(wanted) = ip::ranked(&current, &gaps, at) else {
+            return self.ui.set_feedback("The networks cannot be reordered within NetworkManager’s priority range.".into());
+        };
+        let writes: Vec<_> = order.iter().zip(wanted).zip(current).filter_map(|((id, new), old)| (new != old).then_some((id, new))).collect();
+        for (done, (id, wanted)) in writes.iter().enumerate() {
+            let mut settings = s.snap.profiles[&id.path].settings.clone();
+            let name = model::text(&settings, "connection", "id");
             settings.entry("connection".into()).or_default().insert("autoconnect-priority".into(), wanted.to_variant());
-            if let Err(message) = self.nm.update(path, &settings, profile.version) {
-                return self.ui.set_feedback(message.into());
+            if let Err(message) = self.nm.update(id, &settings) {
+                return self.ui.set_feedback(format!("Saved {done} of {} priority changes. Could not update “{name}”. {message}", writes.len()).into());
             }
         }
         self.ui.set_feedback("".into());
@@ -906,29 +997,32 @@ impl Center {
     }
 
     fn set_saved_auto(&self, s: &mut State, index: usize, on: bool) {
-        let Some(profile) = s.saved.get(index).and_then(|path| Some((path, s.snap.profiles.get(path)?))) else { return };
-        let mut settings = profile.1.settings.clone();
+        let Some(id) = s.saved.get(index).filter(|id| s.snap.matches(id)) else {
+            return self.ui.set_feedback("The network changed. Choose it again.".into());
+        };
+        let mut settings = s.snap.profiles[&id.path].settings.clone();
         settings.entry("connection".into()).or_default().insert("autoconnect".into(), on.to_variant());
-        self.report(self.nm.update(profile.0, &settings, profile.1.version));
+        self.report(self.nm.update(id, &settings));
     }
 
     fn ask_forget(&self, s: &mut State, index: usize) {
-        let Some(path) = s.saved.get(index).cloned() else { return };
-        let profile = &s.snap.profiles[&path];
-        let id = model::text(&profile.settings, "connection", "id");
-        let version = profile.version;
+        let Some(id) = s.saved.get(index).filter(|id| s.snap.matches(id)).cloned() else {
+            return self.ui.set_feedback("The network changed. Choose it again.".into());
+        };
+        let name = model::text(&s.snap.profiles[&id.path].settings, "connection", "id");
         self.notice(
             s,
-            &format!("Remove “{id}”?"),
+            &format!("Remove “{name}”?"),
             "This computer will no longer connect to the network by itself, and its saved password is deleted.",
-            Some(Ask::Forget { path, version }),
+            Some(Ask::Forget(id)),
         );
     }
 
     fn open_add(&self) {
         let mut s = self.state.borrow_mut();
-        if s.add.is_some() {
-            return;
+        if s.add.is_some() { return; }
+        if s.hidden.is_some() {
+            return self.ui.set_feedback("A hidden network is still connecting.".into());
         }
         let window = dialog!(WifiAdd);
         on!(self, window, on_ok, |c| c.add_ok());
@@ -964,7 +1058,7 @@ impl Center {
             } else if device.is_none() {
                 "No Wi-Fi adapter is available."
             } else if !s.snap.wireless || !s.snap.hardware {
-                "Wi-Fi is turned off. Turn it on in Change adapter settings first."
+                "Wi-Fi is turned off. Turn it on in Wi-Fi & Network first."
             } else {
                 ""
             };
@@ -979,10 +1073,12 @@ impl Center {
             if key != "open" {
                 settings.entry("802-11-wireless-security".into()).or_default().insert("psk".into(), secret.to_variant());
             }
-            match c.nm.add_and_activate(&settings, &Target { device: device.unwrap(), ap: None }) {
+            let target = Target { device: device.unwrap(), ap: None };
+            match c.nm.add_and_activate(&settings, &target) {
                 Err(message) => window.set_error(message.into()),
-                Ok(_) => {
+                Ok(active) => {
                     c.ui.set_feedback(format!("Connecting to “{name}”…").into());
+                    s.hidden = Some((name, target.device, active));
                     if let Some(window) = s.add.take() {
                         let _ = window.hide();
                     }
@@ -1068,13 +1164,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn forget_confirmation_does_not_survive_daemon_replacement() {
+        let bus = fake::Bus::start();
+        let serve = || {
+            let (server, state) = fake::serve(&bus.address);
+            let mut f = state.lock().unwrap();
+            let device = f.add_wifi("wifi", 0);
+            let path = f.add_profile(&device, model::wifi_profile(b"same displayed name", "open", false).unwrap());
+            drop(f);
+            (server, state, path)
+        };
+        let (server, _, first) = serve();
+        slint::platform::set_platform(Box::new(Headless)).unwrap();
+        let center = Center::new(Nm::new(fake::connect(&bus.address)), || {});
+        center.show(None);
+        let ui = center.window();
+        ui.invoke_saved_remove(0);
+        let notice = center.state.borrow().notice.as_ref().unwrap().0.clone_strong();
+        server.close_sync(gio::Cancellable::NONE).unwrap();
+        let (_new, state, path) = serve();
+        assert_eq!(first, path);
+        notice.invoke_ok();
+        assert!(center.state.borrow().notice.is_none());
+        assert!(state.lock().unwrap().calls.is_empty());
+        assert!(state.lock().unwrap().profiles.contains_key(&path));
+        state.lock().unwrap().remove_profile(&path);
+        ui.invoke_saved_remove(0);
+        assert!(ui.get_feedback().contains("changed"));
+    }
+
     /// The Center and its dialogs against a fake NetworkManager on a private bus.
     #[test]
     fn center_on_private_bus() {
         let bus = fake::Bus::start();
         let (_server, state) = fake::serve(&bus.address);
         let fake = || state.lock().unwrap();
-        let (eth, home, cafe, office) = {
+        let (wlan, ap, eth, home, cafe, office) = {
             let mut f = fake();
             let wlan = f.add_wifi("wlan0", 0x40 | 0x20 | 0x8);
             let ap = f.add_ap(&wlan, "Home", 70, SEC_PSK);
@@ -1095,7 +1221,7 @@ mod tests {
             let cafe = f.add_profile(&wlan, model::wifi_profile(b"Cafe", "open", false).unwrap());
             let office = f.add_profile(&wlan, model::wifi_profile(b"Office", "sae", false).unwrap());
             f.activate(&home, &wlan, &ap);
-            (eth, home, cafe, office)
+            (wlan, ap, eth, home, cafe, office)
         };
 
         slint::platform::set_platform(Box::new(Headless)).unwrap();
@@ -1135,11 +1261,17 @@ mod tests {
         assert_eq!(fake().get(&eth, DEVICE, "Autoconnect").get::<bool>(), Some(true));
         fake().activate("/", &eth, "/");
         center.refresh();
+        fake().fail = Some("Disconnect denied".into());
         ui.invoke_adapter_toggle(1);
-        assert!(calls().ends_with(&[format!("Set {eth}"), format!("Disconnect {eth}")]), "{:?}", calls());
+        assert!(fake().get(&eth, DEVICE, "Autoconnect").get::<bool>().unwrap());
+        assert!(row(1).state != "Disabled");
+        let before = calls().len();
+        ui.invoke_adapter_toggle(1);
+        assert_eq!(calls()[before..], [format!("Disconnect {eth}")]);
         assert!(fake().get(&eth, DEVICE, "ActiveConnection").str() == Some("/") && row(1).disabled);
         ui.invoke_adapter_toggle(0);
-        assert_eq!(fake().get(ROOT, NAME, "WirelessEnabled").get::<bool>(), Some(false));
+        assert_eq!(fake().get(ROOT, NAME, "WirelessEnabled").get::<bool>(), Some(true));
+        assert_eq!(fake().get(&wlan, DEVICE, "Autoconnect").get::<bool>(), Some(false));
         assert_eq!(row(0).state, "Disabled");
         ui.invoke_adapter_toggle(0);
         assert_eq!(fake().get(ROOT, NAME, "WirelessEnabled").get::<bool>(), Some(true));
@@ -1149,6 +1281,8 @@ mod tests {
         ui.invoke_navigated();
         assert_eq!(ui.get_feedback(), "");
 
+        fake().activate(&home, &wlan, &ap);
+        center.refresh();
         // Status: what the adapter is connected to and the addresses it holds.
         ui.invoke_adapter_status(0);
         let status = state_of().status.as_ref().unwrap().0.clone_strong();
@@ -1245,6 +1379,10 @@ mod tests {
 
         // Validate settings upon exit: once reconnected, NetworkManager's check reports back.
         assert!(state_of().validating.is_some());
+        // Ethernet/global connectivity can be good while this particular radio is limited.
+        fake().set(ROOT, NAME, "Connectivity", 4u32.to_variant());
+        fake().set(&wlan, DEVICE, "Ip4Connectivity", 3u32.to_variant());
+        fake().set(&wlan, DEVICE, "Ip6Connectivity", 1u32.to_variant());
         wait_for_notice(&center);
         let notice = state_of().notice.as_ref().unwrap().0.clone_strong();
         assert_eq!(notice.get_heading(), "No Internet access");
@@ -1252,6 +1390,16 @@ mod tests {
         save(notice.window(), (400, 170), "validate.png");
         press(notice.window(), Key::Return);
         assert!(state_of().notice.is_none());
+
+        // Reversing both toggles preserves both static protocol drafts, including DNS and gateway.
+        ui.invoke_adapter_properties(0);
+        let props = state_of().props.as_ref().unwrap().window.clone_strong();
+        let initial = state_of().props.as_ref().unwrap().working.clone();
+        for index in [0, 1] { props.invoke_toggle_item(index, false); props.invoke_toggle_item(index, true); }
+        assert_eq!(state_of().props.as_ref().unwrap().working, initial);
+        let before = calls().len();
+        props.invoke_ok();
+        assert!(!calls()[before..].iter().any(|s| s.starts_with("Update2")));
 
         // Unticking IPv6 turns it off; a refused write stays in the dialog with NetworkManager's words.
         ui.invoke_adapter_properties(0);
@@ -1282,15 +1430,22 @@ mod tests {
         center.refresh();
         let names = || ui.get_saved().iter().map(|row| row.name.to_string()).collect::<Vec<_>>();
         assert_eq!(names(), ["Cafe", "Home", "Office"]);
+        {
+            let mut f = fake();
+            f.fail_at = Some(format!("Update2 {home}"));
+            f.fail = Some("Permission denied".into());
+        }
+        ui.invoke_saved_move(2, -1);
+        assert!(ui.get_feedback().contains("Saved 1 of 2") && ui.get_feedback().contains("Permission denied"), "{}", ui.get_feedback());
         let before = calls().len();
         ui.invoke_saved_move(2, -1);
         assert_eq!(names(), ["Cafe", "Office", "Home"]);
         assert_eq!(ui.get_current_saved(), 1, "the moved network stays selected");
-        assert_eq!(calls().len() - before, 2, "renumbering writes only what changed: {:?}", &calls()[before..]);
+        assert_eq!(calls().len() - before, 1, "retry writes only the remaining change");
         let before = calls().len();
         ui.invoke_saved_move(1, -1);
         assert_eq!(names(), ["Office", "Cafe", "Home"]);
-        assert_eq!(calls()[before..], [format!("Update2 {office}"), format!("Update2 {cafe}")], "a move swaps two priorities");
+        assert_eq!(calls().len() - before, 1, "one priority change moves Office to the top");
         let priority_of = |path: &str| priority(&fake().profiles[path]);
         assert!(priority_of(&office) > priority_of(&cafe) && priority_of(&cafe) > priority_of(&home));
         ui.invoke_saved_auto(0, false);
@@ -1315,7 +1470,8 @@ mod tests {
         let props = state_of().props.as_ref().unwrap().window.clone_strong();
         assert!(props.get_profile().contains("“Office”"));
         props.invoke_cancel();
-        center.show(Some(home.clone()));
+        let home_id = state_of().snap.profile_id(&home).unwrap();
+        center.show(Some(home_id));
         let props = state_of().props.as_ref().unwrap().window.clone_strong();
         assert!(props.get_profile().contains("“Home”"));
         assert_eq!(ui.get_current_saved(), 1);
@@ -1337,6 +1493,18 @@ mod tests {
         assert_eq!(model::text(&attic, "802-11-wireless-security", "psk"), "attic-password");
         assert!(calls().last().unwrap().starts_with("AddAndActivateConnection"));
         assert!(ui.get_feedback().contains("Attic"));
+        center.refresh();
+        assert!(ui.get_feedback().contains("Connected to “Attic”"));
+        assert!(state_of().hidden.is_none());
+        ui.invoke_add_network();
+        let missing = state_of().add.as_ref().unwrap().clone_strong();
+        missing.set_name("Absent hotspot".into());
+        missing.set_security(0);
+        missing.invoke_ok();
+        let active = state_of().hidden.as_ref().unwrap().2.clone();
+        fake().objects.remove(&active);
+        center.refresh();
+        assert!(ui.get_feedback().contains("Could not connect to “Absent hotspot”"));
         ui.invoke_add_network();
         let add = state_of().add.as_ref().unwrap().clone_strong();
         press(add.window(), Key::Escape);
@@ -1348,5 +1516,23 @@ mod tests {
         ui.invoke_troubleshoot();
         wait_for_notice(&center);
         assert_eq!(state_of().notice.as_ref().unwrap().0.get_heading(), "Internet access is working");
+        let notice = state_of().notice.as_ref().unwrap().0.clone_strong();
+        notice.invoke_ok();
+
+        fake().activate(&home, &wlan, &ap);
+        center.refresh();
+        ui.invoke_adapter_properties(0);
+        let props = state_of().props.as_ref().unwrap().window.clone_strong();
+        props.invoke_item_properties(0);
+        let ip = state_of().ip.as_ref().unwrap().window.clone_strong();
+        ip.set_validate(true);
+        ip.invoke_ok();
+        props.invoke_toggle_item(0, false);
+        fake().fail_at = Some(format!("ActivateConnection {ROOT}"));
+        fake().fail = Some("Authorization denied".into());
+        let before = calls().len();
+        props.invoke_ok();
+        assert_eq!(state_of().notice.as_ref().unwrap().0.get_heading(), "Settings saved, reconnect failed");
+        assert!(!calls()[before..].iter().any(|c| c.starts_with("CheckConnectivity")));
     }
 }

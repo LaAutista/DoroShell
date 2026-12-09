@@ -124,12 +124,11 @@ pub fn check(before: &Form, after: &Form, v6: bool) -> Result<(), String> {
             if !matches!(after.mask.parse::<u32>(), Ok(1..=128)) {
                 return Err("The subnet prefix length must be a number from 1 to 128.".into());
             }
-            if after.gateway.is_empty() {
-                return Err("Enter a default gateway.".into());
-            }
-            let gateway = after.gateway.parse::<Ipv6Addr>().map_err(|_| "The default gateway is not a valid IPv6 address.")?;
-            if gateway.is_unspecified() || gateway.is_multicast() || gateway == address {
-                return Err(format!("{gateway} cannot be the default gateway."));
+            if !after.gateway.is_empty() {
+                let gateway = after.gateway.parse::<Ipv6Addr>().map_err(|_| "The default gateway is not a valid IPv6 address.")?;
+                if gateway.is_unspecified() || gateway.is_multicast() || gateway == address {
+                    return Err(format!("{gateway} cannot be the default gateway."));
+                }
             }
         } else {
             let address = parse4(&after.address).ok_or("Enter a valid IP address.")?;
@@ -143,16 +142,15 @@ pub fn check(before: &Form, after: &Form, v6: bool) -> Result<(), String> {
                 .and_then(mask_prefix)
                 .filter(|p| *p > 0)
                 .ok_or("The subnet mask must be contiguous, such as 255.255.255.0.")?;
-            if after.gateway.is_empty() {
-                return Err("Enter a default gateway.".into());
-            }
-            let gateway = parse4(&after.gateway).ok_or("The default gateway is not a valid IP address.")?;
-            let net = |a: Ipv4Addr| u32::from(a) & u32::from(prefix_mask(prefix));
-            if gateway == address {
-                return Err("The default gateway must differ from the IP address.".into());
-            }
-            if prefix < 32 && net(gateway) != net(address) {
-                return Err("The default gateway is not on the same subnet as the IP address and subnet mask.".into());
+            if !after.gateway.is_empty() {
+                let gateway = parse4(&after.gateway).ok_or("The default gateway is not a valid IP address.")?;
+                let net = |a: Ipv4Addr| u32::from(a) & u32::from(prefix_mask(prefix));
+                if gateway == address {
+                    return Err("The default gateway must differ from the IP address.".into());
+                }
+                if prefix < 32 && net(gateway) != net(address) {
+                    return Err("The default gateway is not on the same subnet as the IP address and subnet mask.".into());
+                }
             }
         }
     }
@@ -182,7 +180,9 @@ pub fn apply(settings: &mut Settings, v6: bool, before: &Form, after: &Form) {
         let mut data = g.get("address-data").and_then(|v| v.get::<Vec<HashMap<String, Variant>>>()).unwrap_or_default();
         if after.method == "manual" {
             let prefix = if v6 { after.mask.parse().unwrap_or(64) } else { parse4(&after.mask).and_then(mask_prefix).unwrap_or(24) };
-            let first = HashMap::from([("address".to_string(), after.address.to_variant()), ("prefix".to_string(), prefix.to_variant())]);
+            let mut first = data.first().cloned().unwrap_or_default();
+            first.insert("address".into(), after.address.to_variant());
+            first.insert("prefix".into(), prefix.to_variant());
             // shortcut: only the first address is editable; further ones stay as NetworkManager has them.
             if data.is_empty() {
                 data.push(first);
@@ -190,7 +190,11 @@ pub fn apply(settings: &mut Settings, v6: bool, before: &Form, after: &Form) {
                 data[0] = first;
             }
             g.insert("address-data".into(), data.to_variant());
-            g.insert("gateway".into(), after.gateway.to_variant());
+            if after.gateway.is_empty() {
+                g.remove("gateway");
+            } else {
+                g.insert("gateway".into(), after.gateway.to_variant());
+            }
         } else {
             // Automatic addressing: NetworkManager refuses a gateway without static addresses.
             g.insert("address-data".into(), Vec::<HashMap<String, Variant>>::new().to_variant());
@@ -199,7 +203,9 @@ pub fn apply(settings: &mut Settings, v6: bool, before: &Form, after: &Form) {
     }
     if after.servers() != before.servers() {
         let servers: Vec<&String> = if after.dns_auto { Vec::new() } else { after.dns.iter().filter(|s| !s.is_empty()).collect() };
-        g.insert("ignore-auto-dns".into(), (!after.dns_auto).to_variant());
+        if before.dns_auto != after.dns_auto {
+            g.insert("ignore-auto-dns".into(), (!after.dns_auto).to_variant());
+        }
         if let Some(old) = g.get("dns-data").and_then(|v| v.get::<Vec<String>>()) {
             // Keep the DNS-over-TLS server name of every server that stays.
             let named = |server: &String| old.iter().find(|entry| server_address(entry) == server).cloned().unwrap_or_else(|| server.clone());
@@ -245,14 +251,31 @@ pub fn list(text: &str) -> Vec<String> {
     text.split([',', ' ', ';']).filter(|s| !s.is_empty()).map(String::from).collect()
 }
 
-/// Autoconnect priorities for profiles listed best first. They stay if they already fall strictly,
-/// so moving a row swaps two values; otherwise the list is renumbered from the top.
-pub fn ranked(priorities: &[i32]) -> Vec<i32> {
-    if priorities.windows(2).all(|pair| pair[0] > pair[1]) {
-        return priorities.to_vec();
+/// Priorities in the requested order after swapping adjacent rows at `at`. A gap is 1
+/// for neighbours whose order NetworkManager must preserve regardless of last use.
+pub fn ranked(priorities: &[i32], gaps: &[i32], at: usize) -> Option<Vec<i32>> {
+    let mut best = None;
+    let mut cost = (usize::MAX, i64::MAX);
+    // Only this pair is out of order. Try its possible split and change neighbours
+    // only as far as necessary. NM accepts priorities between -999 and 999.
+    for split in (priorities[at] - gaps[at]).max(-999)..=priorities[at + 1] {
+        let mut ranks = priorities.to_vec();
+        ranks[at + 1] = split;
+        for i in (0..=at).rev() {
+            ranks[i] = ranks[i].max(ranks[i + 1] + gaps[i]);
+        }
+        for i in at + 2..ranks.len() {
+            ranks[i] = ranks[i].min(ranks[i - 1] - gaps[i - 1]);
+        }
+        if ranks[0] > 999 || *ranks.last()? < -999 { continue; }
+        let edits = ranks.iter().zip(priorities).filter(|(a, b)| a != b).count();
+        let distance = ranks.iter().zip(priorities).map(|(a, b)| i64::from((a - b).abs())).sum();
+        if (edits, distance) < cost {
+            cost = (edits, distance);
+            best = Some(ranks);
+        }
     }
-    // shortcut: NetworkManager caps priorities at 999, so more than 1000 saved networks would clash.
-    (0..priorities.len() as i32).rev().collect()
+    best
 }
 
 #[cfg(test)]
@@ -356,7 +379,8 @@ mod tests {
         assert!(check(&before, &manual("224.0.0.1", "255.0.0.0", "224.0.0.2"), false).is_err());
         assert!(check(&before, &manual("192.168.1.20", "255.0.255.0", "192.168.1.1"), false).unwrap_err().contains("contiguous"));
         assert!(check(&before, &manual("192.168.1.20", "0.0.0.0", "192.168.1.1"), false).is_err());
-        assert_eq!(check(&before, &manual("192.168.1.20", "255.255.255.0", ""), false).unwrap_err(), "Enter a default gateway.");
+        assert!(check(&before, &manual("192.168.1.20", "255.255.255.0", ""), false).is_ok());
+        assert!(check(&before, &manual("2001:db8::1", "64", ""), true).is_ok());
         assert!(check(&before, &manual("192.168.1.20", "255.255.255.0", "192.168.2.1"), false).unwrap_err().contains("same subnet"));
         assert_eq!(check(&before, &manual("192.168.1.20", "255.255.0.0", "192.168.2.1"), false), Ok(()));
         assert_eq!(check(&before, &manual("10.0.0.2", "255.255.255.255", "10.9.9.9"), false), Ok(()), "/32 routes to any gateway");
@@ -376,7 +400,7 @@ mod tests {
         assert_eq!(check(&before, &manual("2001:db8::5", "64", "fe80::1"), true), Ok(()));
         assert!(check(&before, &manual("2001:db8::5", "129", "fe80::1"), true).unwrap_err().contains("1 to 128"));
         assert!(check(&before, &manual("ff02::1", "64", "fe80::1"), true).is_err());
-        assert_eq!(check(&before, &manual("2001:db8::5", "64", ""), true).unwrap_err(), "Enter a default gateway.");
+        assert!(check(&before, &manual("2001:db8::5", "64", ""), true).is_ok());
         assert!(check(&before, &Form { metric: -2, ..before.clone() }, false).is_err());
     }
 
@@ -419,7 +443,7 @@ mod tests {
         apply(&mut dns, false, &before, &after);
         assert_eq!(dns["ipv4"]["dns-data"].get::<Vec<String>>().unwrap(), ["1.1.1.1#cloudflare-dns.com", "9.9.9.9", "8.8.8.8"]);
         assert!(!dns["ipv4"].contains_key("dns"));
-        assert_eq!(dns["ipv4"]["ignore-auto-dns"].get::<bool>(), Some(true));
+        assert!(!dns["ipv4"].contains_key("ignore-auto-dns"), "editing a DNS address preserves DHCP DNS");
 
         // Back to automatic: no static address, gateway or servers.
         let mut auto = fixed.clone();
@@ -461,9 +485,9 @@ mod tests {
 
     #[test]
     fn priorities() {
-        assert_eq!(ranked(&[0, 0, 0]), [2, 1, 0]);
-        assert_eq!(ranked(&[10, 5, 0]), [10, 5, 0], "already strict: moving swaps two values");
-        assert_eq!(ranked(&[5, 5]), [1, 0]);
-        assert_eq!(ranked(&[]), Vec::<i32>::new());
+        assert_eq!(ranked(&[0, 0, 0], &[0, 1], 1).unwrap(), [0, 0, -1]);
+        assert_eq!(ranked(&[999, 999], &[1], 0).unwrap(), [999, 998]);
+        assert_eq!(ranked(&[-999, -999], &[1], 0).unwrap(), [-998, -999]);
+        assert_eq!(ranked(&[5, 10, 0], &[0, 0], 0).unwrap().iter().zip([5, 10, 0]).filter(|(a,b)| **a != *b).count(), 1);
     }
 }

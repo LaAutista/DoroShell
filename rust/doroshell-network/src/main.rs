@@ -445,7 +445,7 @@ mod tests {
         ui.invoke_menu_wifi(home as i32, 20.0, 150.0);
         assert_eq!(menu()[1], "Change password…");
         ui.invoke_menu_pick(1);
-        assert_eq!(centers.borrow().last().unwrap().as_deref(), Some(enterprise.as_str()));
+        assert_eq!(centers.borrow().last().unwrap().as_ref().map(|id| id.path.as_str()), Some(enterprise.as_str()));
         assert!(ui.get_feedback().contains("Network and Sharing Center"));
 
         // Escape closes a prompt without acting; NetworkManager going away empties the lists.

@@ -57,6 +57,7 @@ pub struct Fake {
     pub calls: Vec<String>,
     /// When set, the next changing call fails with this message.
     pub fail: Option<String>,
+    pub fail_at: Option<String>,
     next: u32,
 }
 
@@ -197,6 +198,10 @@ impl Fake {
             let all = Variant::array_from_iter_with_type(VariantTy::new("{oa{sa{sv}}}").unwrap(), entries);
             return Ok(Some(Variant::tuple_from_iter([all])));
         }
+        if member == "Get" {
+            let value = self.get(path, &text(0)?, &text(1)?);
+            return Ok(Some((value,).to_variant()));
+        }
         if member == "GetSettings" {
             let mut settings = self.profiles.get(path).ok_or("No such profile")?.clone();
             if let Some(security) = settings.get_mut("802-11-wireless-security") {
@@ -205,8 +210,11 @@ impl Fake {
             return Ok(Some((settings,).to_variant()));
         }
         self.calls.push(format!("{member} {path}"));
-        if let Some(message) = self.fail.take() {
-            return Err(message);
+        if self.fail_at.is_none() || self.fail_at.as_ref() == self.calls.last() {
+            if let Some(message) = self.fail.take() {
+                self.fail_at = None;
+                return Err(message);
+            }
         }
         match member {
             "Set" => {
@@ -273,6 +281,7 @@ pub fn serve(address: &str) -> (gio::DBusConnection, Arc<Mutex<Fake>>) {
     let bus = connect(address);
     let state = Arc::new(Mutex::new(Fake::default()));
     let root = props(vec![
+        ("Version", "1.58.1".to_variant()),
         ("WirelessEnabled", true.to_variant()),
         ("WirelessHardwareEnabled", true.to_variant()),
         ("Connectivity", 4u32.to_variant()),

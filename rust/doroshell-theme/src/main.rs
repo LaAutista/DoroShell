@@ -25,14 +25,12 @@ fn run(args: &[&str]) -> Res<Option<String>> {
         transaction::layout(&home, std::env::var("XDG_CONFIG_HOME").ok().as_deref())?;
         Ok(home)
     };
-    // "--apply PRESET --apps MODE": save the application appearance, then apply once.
-    let args = match args {
-        ["--apply", _, "--apps", mode @ ("dark" | "light")] => {
-            appearance::choose(&home()?, *mode == "dark")?;
-            &args[..2]
-        }
-        _ => args,
+    // "--apply PRESET --apps MODE": save the application appearance and apply both in one pass.
+    let (args, apps) = match args {
+        ["--apply", _, "--apps", mode @ ("dark" | "light")] => (&args[..2], Some(*mode == "dark")),
+        _ => (args, None),
     };
+    let gsettings = |h: &str| appearance::GSettings(h.to_string());
     Ok(Some(match args {
         ["--list"] => palette::PRESETS.join("\n"),
         ["--palettes"] => {
@@ -52,14 +50,27 @@ fn run(args: &[&str]) -> Res<Option<String>> {
             let h = home()?;
             let (preview, restore) = (args[0] == "--plan", args[0] == "--restore");
             let preset = args.get(1).copied().unwrap_or("windows");
-            let mut out = transaction::change(&h, preset, preview, restore, &transaction::Xfconf(h.clone()))?;
-            if !preview && out.iter().any(|name| name.contains("panel-theme")) {
+            palette::palette(preset)?; // an unknown preset changes nothing, not even the saved choice
+            if preview {
+                return Ok(Some(transaction::change(&h, preset, true, false, &transaction::Xfconf(h.clone()))?.join("\n")));
+            }
+            // One lock over the choice, the theme and the application appearance: no other run can interleave.
+            let lock = transaction::lock(&h)?;
+            if let Some(dark) = apps {
+                appearance::choose_locked(&h, dark)?;
+            }
+            let mut out = transaction::change_locked(&h, preset, false, restore, &transaction::Xfconf(h.clone()))?;
+            // Heretic is a dark desktop whatever the application preference says.
+            let dark = !restore && (preset == "heretic" || appearance::dark_apps(&h));
+            let (lines, complete) = appearance::sync_locked(&h, dark, &gsettings(&h))?;
+            out.extend(lines);
+            drop(lock);
+            if out.iter().any(|name| name.contains("panel-theme")) {
                 transaction::restart_panel(&h);
             }
-            if !preview {
-                // Heretic is a dark desktop whatever the application preference says.
-                let dark = !restore && (preset == "heretic" || appearance::dark_apps(&h));
-                out.extend(appearance::sync(&h, dark, &appearance::GSettings(h.clone()))?);
+            // Asked for explicitly, an appearance that could not be completed is a failure to report.
+            if apps.is_some() && !complete {
+                return Err(out.join("\n"));
             }
             out.join("\n")
         }
@@ -80,19 +91,22 @@ fn run(args: &[&str]) -> Res<Option<String>> {
         }
         ["--apps", mode @ ("dark" | "light")] => {
             let h = home()?;
-            appearance::choose(&h, *mode == "dark")?;
+            let lock = transaction::lock(&h)?;
+            appearance::choose_locked(&h, *mode == "dark")?;
             let status = transaction::status(&h)?;
             let managed = status["managed"] == true && status["pending"] == false;
             let preset = status["preset"].as_str().unwrap_or("windows").to_string();
-            let mut out = Vec::new();
-            if managed {
-                out = transaction::change(&h, &preset, false, false, &transaction::Xfconf(h.clone()))?;
-                if out.iter().any(|name| name.contains("panel-theme")) {
-                    transaction::restart_panel(&h);
-                }
-            }
+            let mut out = if managed { transaction::change_locked(&h, &preset, false, false, &transaction::Xfconf(h.clone()))? } else { Vec::new() };
             let dark = *mode == "dark" || (managed && preset == "heretic");
-            out.extend(appearance::sync(&h, dark, &appearance::GSettings(h.clone()))?);
+            let (lines, complete) = appearance::sync_locked(&h, dark, &gsettings(&h))?;
+            out.extend(lines);
+            drop(lock);
+            if out.iter().any(|name| name.contains("panel-theme")) {
+                transaction::restart_panel(&h);
+            }
+            if !complete {
+                return Err(out.join("\n"));
+            }
             out.join("\n")
         }
         _ => return Ok(None),

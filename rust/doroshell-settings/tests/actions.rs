@@ -65,6 +65,9 @@ fn main() {
         let args: Vec<String> = std::env::args().skip(1).collect();
         let mut file = std::fs::OpenOptions::new().create(true).append(true).open(Path::new(&log).join(&name)).expect("open fixture log");
         std::io::Write::write_all(&mut file, (args.join("|") + "\n").as_bytes()).expect("write fixture");
+        if name == "doroshell-display" && args == ["scale", "175"] {
+            std::process::exit(3); // a scale step that fails after the theme step succeeded
+        }
         println!("{}", match args.join(" ").as_str() {
             "--status" => r#"{"preset":"heretic","managed":true}"#,
             "--palettes" => PALETTES,
@@ -150,6 +153,9 @@ fn main() {
     assert!(found.iter().any(|(id, label)| *id == -6 && label == "Network and Internet") && found.iter().any(|(_, label)| label == "Wi-Fi & Network…"), "{found:?}");
     ui.invoke_activate(-6);
     assert_eq!((ui.get_page(), ui.get_search().as_str()), (5, ""));
+    // Back returns to the search with its query and results.
+    ui.invoke_back();
+    assert_eq!((ui.get_page(), ui.get_search().as_str(), ui.get_results().row_count()), (-1, "network", found.len()));
 
     // Apply runs only what changed, then rereads what is in effect; closing waits for it.
     ui.invoke_select(1);
@@ -168,6 +174,17 @@ fn main() {
     ui.invoke_theme("--restore".into());
     wait(&jobs, "theme restore", || !ui.get_busy() && logged("doroshell-theme") == "--restore\n--status\n");
     clear("doroshell-theme");
+    // A failed Apply keeps what was chosen, so it can be tried again.
+    ui.set_preset(3);
+    ui.set_scale(175);
+    ui.invoke_apply();
+    wait(&jobs, "failed apply", || !ui.get_busy() && logged("doroshell-theme") == "--apply|spring\n--status\n");
+    assert!(ui.get_error().contains("Operation failed (3)"));
+    assert_eq!((ui.get_preset(), ui.get_scale(), ui.get_current_scale()), (3, 175, 100));
+    ui.set_error("".into());
+    clear("doroshell-theme");
+    clear("doroshell-display");
+    ui.set_scale(100);
 
     ui.invoke_select(6);
     ui.set_source(1);

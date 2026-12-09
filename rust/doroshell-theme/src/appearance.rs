@@ -2,9 +2,9 @@
 //! Dark applications beyond the theme files: GTK's dark preference and the desktop colour scheme that the
 //! settings portal hands to GTK 4, Electron, Flatpak and portal-aware Qt programs. Each value is recorded
 //! with what it replaced, so light mode and removal put the user's own choice back.
-use crate::edits::set_value;
+use crate::edits::{read_value, set_value};
 use crate::palette::Edit;
-use crate::transaction::{daemon_config, lock, read, write, State};
+use crate::transaction::{daemon_config, read, write, State};
 use crate::{b64, unb64, Res};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -15,26 +15,26 @@ const GTK: [&str; 2] = [".config/gtk-3.0/settings.ini", ".config/gtk-4.0/setting
 const SCHEME: &str = "colorScheme";
 const DARK: &str = "prefer-dark";
 
-/// The desktop colour scheme (GSettings org.gnome.desktop.interface color-scheme).
+/// The desktop colour scheme (GSettings org.gnome.desktop.interface color-scheme). `None` is unset: the default.
 pub trait Scheme {
-    fn get(&self) -> Res<String>;
-    fn set(&self, value: &str) -> Res<()>;
+    fn get(&self) -> Res<Option<String>>;
+    fn set(&self, value: Option<&str>) -> Res<()>;
 }
+
+const KEY: &str = "/org/gnome/desktop/interface/color-scheme";
 
 pub struct GSettings(pub String);
 impl Scheme for GSettings {
-    fn get(&self) -> Res<String> {
-        let out = Command::new("gsettings")
-            .args(["get", "org.gnome.desktop.interface", "color-scheme"])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|_| "gsettings is not available".to_string())?;
+    fn get(&self) -> Res<Option<String>> {
+        // dconf, not gsettings: only dconf tells an unset key from one set to the default.
+        let out = Command::new("dconf").args(["read", KEY]).stdin(Stdio::null()).output().map_err(|_| "dconf is not available".to_string())?;
         if !out.status.success() {
-            return Err(format!("gsettings failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
+            return Err(format!("dconf failed: {}", String::from_utf8_lossy(&out.stderr).trim()));
         }
-        Ok(String::from_utf8_lossy(&out.stdout).trim().trim_matches('\'').to_string())
+        let value = String::from_utf8_lossy(&out.stdout).trim().trim_matches('\'').to_string();
+        Ok((!value.is_empty()).then_some(value))
     }
-    fn set(&self, value: &str) -> Res<()> {
+    fn set(&self, value: Option<&str>) -> Res<()> {
         // Writes go through the dconf service, which saves into its own home: never another login's.
         let _ = Command::new("gdbus")
             .args(["call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus"])
@@ -47,11 +47,12 @@ impl Scheme for GSettings {
         if daemon_config("ca.desrt.dconf").map(|p| clean(&p)) != Some(clean(&Path::new(&self.0).join(".config"))) {
             return Err("the settings service on this session bus belongs to another home".into());
         }
-        let out = Command::new("gsettings")
-            .args(["set", "org.gnome.desktop.interface", "color-scheme", value])
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|_| "gsettings is not available".to_string())?;
+        let mut command = Command::new("gsettings");
+        match value {
+            Some(value) => command.args(["set", "org.gnome.desktop.interface", "color-scheme", value]),
+            None => command.args(["reset", "org.gnome.desktop.interface", "color-scheme"]),
+        };
+        let out = command.stdin(Stdio::null()).output().map_err(|_| "gsettings is not available".to_string())?;
         if out.status.success() {
             Ok(())
         } else {
@@ -74,8 +75,8 @@ pub fn dark_apps(home: &str) -> bool {
     prefs(home).map_or(true, |(_, p)| p.get("apps").and_then(Value::as_str) != Some("light"))
 }
 
-pub fn choose(home: &str, dark: bool) -> Res<()> {
-    let _lock = lock(home)?;
+/// Save the application choice. The caller holds the theme lock.
+pub fn choose_locked(home: &str, dark: bool) -> Res<()> {
     let (state, mut map) = prefs(home)?;
     map.insert("apps".into(), json!(if dark { "dark" } else { "light" }));
     save(home, &state, &map)
@@ -90,60 +91,150 @@ fn gtk_edit(path: &str) -> Edit {
     Edit { path: path.into(), kind: "ini", section: "Settings".into(), key: "gtk-application-prefer-dark-theme".into(), desired: String::new() }
 }
 
-/// Make applications dark (`dark`) or give back what dark mode replaced. Returns what changed.
-pub fn sync(home: &str, dark: bool, scheme: &dyn Scheme) -> Res<Vec<String>> {
-    let _lock = lock(home)?;
+/// What dark mode did to one GTK file: the file and mode before, the key's value before, and the file it wrote.
+struct Record {
+    before: Option<Vec<u8>>,
+    mode: u32,
+    value: Option<String>,
+    after: Option<Vec<u8>>,
+}
+
+impl Record {
+    fn parse(path: &str, v: &Value) -> Res<Record> {
+        let bad = || format!("Invalid application appearance record for {path}.");
+        let o = v.as_object().ok_or_else(bad)?;
+        // null is an absent file; a missing field or bad text is a damaged record, never "absent".
+        let bytes = |key: &str| match o.get(key) {
+            Some(Value::Null) => Ok(None),
+            Some(Value::String(text)) => unb64(text).map(Some).ok_or_else(bad),
+            _ => Err(bad()),
+        };
+        let before = bytes("before")?;
+        let mode = o.get("mode").and_then(Value::as_u64).filter(|m| *m <= 0o7777).ok_or_else(bad)? as u32;
+        let value = match o.get("value") {
+            Some(Value::Null) => None,
+            Some(Value::String(text)) => Some(text.clone()),
+            None => read_value(&gtk_edit(path), before.as_deref())?, // written by 0.3.0 before "value" existed
+            _ => return Err(bad()),
+        };
+        Ok(Record { before, mode, value, after: bytes("after")? })
+    }
+    fn json(&self) -> Value {
+        json!({"before": self.before.as_deref().map(b64), "mode": self.mode, "value": self.value, "after": self.after.as_deref().map(b64)})
+    }
+    /// The file is still exactly what dark mode wrote.
+    fn owns(&self, now: &State) -> bool {
+        now.bytes == self.after && mode(now) == self.mode
+    }
+}
+
+fn mode(state: &State) -> u32 {
+    if state.bytes.is_some() { state.mode } else { 0o644 }
+}
+
+/// Make applications dark (`dark`) or give back what dark mode replaced; the caller holds the theme lock. Returns what changed and whether everything asked for was done
+/// (false: the colour scheme could not be read or set).
+pub fn sync_locked(home: &str, dark: bool, scheme: &dyn Scheme) -> Res<(Vec<String>, bool)> {
     let (prefs_state, mut map) = prefs(home)?;
-    let mut changed = Vec::new();
+    // Everything is read and checked before anything changes.
+    let mut writes: Vec<(&str, State, State)> = Vec::new();
     for path in GTK {
         let now = read(home, path)?;
-        let record = map.get(path).cloned();
-        let recorded = |key: &str| record.as_ref().and_then(|r| r.get(key)).and_then(Value::as_str).and_then(unb64);
-        let ours = record.is_some() && now.bytes == recorded("after");
+        let old = map.get(path).map(|v| Record::parse(path, v)).transpose()?;
+        let edit = gtk_edit(path);
+        let current = read_value(&edit, now.bytes.as_deref())?;
         if dark {
-            let next = State { bytes: set_value(&gtk_edit(path), now.bytes.as_deref(), Some("true"))?, mode: if now.bytes.is_some() { now.mode } else { 0o644 } };
-            let (before, mode) = if ours { (recorded("before"), record.as_ref().and_then(|r| r["mode"].as_u64()).unwrap_or(0o644) as u32) } else { (now.bytes.clone(), now.mode) };
+            let next = State { bytes: set_value(&edit, now.bytes.as_deref(), Some("true"))?, mode: mode(&now) };
+            let record = match old {
+                Some(r) if r.owns(&now) => r,
+                // Edited since dark mode: the user's file, with the key as it was before dark mode.
+                Some(r) => Record { before: set_value(&edit, now.bytes.as_deref(), r.value.as_deref())?, mode: mode(&now), value: r.value, after: next.bytes.clone() },
+                None => Record { before: now.bytes.clone(), mode: mode(&now), value: current, after: next.bytes.clone() },
+            };
+            map.insert(path.into(), record.json());
             if next != now {
-                write(home, path, &now, &next)?;
-                changed.push(path.to_string());
+                writes.push((path, now, next));
             }
-            map.insert(path.into(), json!({"before": before.as_deref().map(b64), "mode": mode, "after": next.bytes.as_deref().map(b64)}));
-        } else if let Some(r) = &record {
-            if ours {
-                let mode = r["mode"].as_u64().unwrap_or(0o644) as u32;
-                write(home, path, &now, &State { bytes: recorded("before"), mode })?;
-                changed.push(path.to_string());
-            }
+        } else if let Some(r) = old {
             map.remove(path);
+            let back = if r.owns(&now) {
+                Some(State { bytes: r.before, mode: r.mode })
+            } else if current.as_deref() == Some("true") {
+                // Edited since: only the key goes back; the user's other changes and mode stay.
+                Some(State { bytes: set_value(&edit, now.bytes.as_deref(), r.value.as_deref())?, mode: mode(&now) })
+            } else {
+                None // the user set the key themselves
+            };
+            if let Some(back) = back.filter(|back| *back != now) {
+                writes.push((path, now, back));
+            }
         }
     }
-    let record = map.get(SCHEME).cloned();
-    match scheme.get() {
-        Err(reason) if dark || record.is_some() => changed.push(format!("Desktop colour scheme skipped: {reason}")),
-        Err(_) => {}
-        Ok(now) => {
-            let ours = record.as_ref().is_some_and(|r| r["after"].as_str() == Some(now.as_str()));
-            let before = if ours { record.as_ref().and_then(|r| r["before"].as_str()).map(String::from) } else { Some(now.clone()) };
-            let wanted = if dark { Some(DARK.to_string()) } else if ours { before.clone() } else { None };
-            if let Some(value) = wanted.filter(|w| *w != now) {
-                match scheme.set(&value) {
-                    Ok(()) => changed.push("Desktop colour scheme".into()),
-                    Err(reason) => {
-                        changed.push(format!("Desktop colour scheme skipped: {reason}"));
-                        return save(home, &prefs_state, &map).map(|_| changed);
-                    }
-                }
+    let recorded = match map.get(SCHEME) {
+        Some(v) => Some(v.get("before").filter(|b| b.is_null() || b.is_string()).ok_or("Invalid application appearance record for the colour scheme.")?.as_str().map(String::from)),
+        None => None,
+    };
+    let now = scheme.get();
+    let mut complete = true;
+    let mut changed = Vec::new();
+    let mut scheme_change = None;
+    match &now {
+        Err(reason) => {
+            if dark || recorded.is_some() {
+                changed.push(format!("Desktop colour scheme skipped: {reason}"));
+                complete = false;
             }
+        }
+        Ok(now) => {
+            let ours = recorded.is_some() && now.as_deref() == Some(DARK);
             if dark {
+                let before = if ours { recorded.clone().flatten() } else { now.clone() };
                 map.insert(SCHEME.into(), json!({"before": before, "after": DARK}));
+                if now.as_deref() != Some(DARK) {
+                    scheme_change = Some(Some(DARK.to_string()));
+                }
             } else {
                 map.remove(SCHEME);
+                if ours {
+                    scheme_change = Some(recorded.clone().flatten());
+                }
             }
         }
     }
-    if map.is_empty() && prefs_state.bytes.is_none() {
-        return Ok(changed);
+    let save_now = |map: &Map<String, Value>| -> Res<()> {
+        if map.is_empty() && prefs_state.bytes.is_none() {
+            return Ok(());
+        }
+        save(home, &prefs_state, map)
+    };
+    // Dark: the records are saved before the files change, so an interrupted run can still be undone.
+    // Light: the files go back first, so a failure keeps the records that undo them.
+    if dark {
+        save_now(&map)?;
     }
-    save(home, &prefs_state, &map)?;
-    Ok(changed)
+    for (path, now, next) in &writes {
+        write(home, path, now, next)?;
+        changed.push(path.to_string());
+    }
+    if let Some(value) = scheme_change {
+        match scheme.set(value.as_deref()) {
+            Ok(()) => changed.push("Desktop colour scheme".into()),
+            Err(reason) => {
+                changed.push(format!("Desktop colour scheme skipped: {reason}"));
+                complete = false;
+                if dark {
+                    map.remove(SCHEME); // not done: a later run must still do it
+                } else if let Some(v) = recorded.clone() {
+                    map.insert(SCHEME.into(), json!({"before": v, "after": DARK})); // still ours to undo
+                }
+            }
+        }
+    }
+    if !dark || !complete {
+        let prefs_now = read(home, PREFS)?;
+        if prefs_now.bytes.is_some() || !map.is_empty() {
+            save(home, &prefs_now, &map)?;
+        }
+    }
+    Ok((changed, complete))
 }

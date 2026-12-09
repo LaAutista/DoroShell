@@ -418,47 +418,104 @@ fn receipt_from_an_older_palette_still_switches() {
     change(home, "polar", false, false, &wm).unwrap();
     // Applications are dark by default: a light shell gets dark interiors.
     assert!(has(&get(&conf), "base_color=#1b1e20"));
-    crate::appearance::choose(home, false).unwrap();
+    crate::appearance::choose_locked(home, false).unwrap();
     change(home, "polar", false, false, &wm).unwrap();
     assert!(has(&get(&conf), "base_color=#f4fbff"));
 }
 
-struct FakeScheme(RefCell<Result<String, String>>);
+struct FakeScheme(RefCell<Result<Option<String>, String>>, bool);
 impl crate::appearance::Scheme for FakeScheme {
-    fn get(&self) -> Res<String> {
+    fn get(&self) -> Res<Option<String>> {
         self.0.borrow().clone()
     }
-    fn set(&self, value: &str) -> Res<()> {
-        *self.0.borrow_mut() = Ok(value.into());
+    fn set(&self, value: Option<&str>) -> Res<()> {
+        if !self.1 {
+            return Err("the settings service on this session bus belongs to another home".into());
+        }
+        *self.0.borrow_mut() = Ok(value.map(String::from));
         Ok(())
     }
 }
 
+fn scheme(value: Option<&str>) -> FakeScheme {
+    FakeScheme(RefCell::new(Ok(value.map(String::from))), true)
+}
+
 #[test]
 fn dark_applications_round_trip() {
-    use crate::appearance::{sync, Scheme};
+    use crate::appearance::{sync_locked as sync, Scheme};
     let (_tmp, home) = home();
     let home = home.as_str();
     let gtk3 = format!("{home}/.config/gtk-3.0/settings.ini");
     let gtk4 = format!("{home}/.config/gtk-4.0/settings.ini");
     let mine = b"[Settings]\ngtk-theme-name=Breeze\n# kept\n";
     put(&gtk3, mine);
-    let scheme = FakeScheme(RefCell::new(Ok("default".into())));
-    sync(home, true, &scheme).unwrap();
+    let unset = scheme(None);
+    assert!(sync(home, true, &unset).unwrap().1);
     assert!(has(&get(&gtk3), "gtk-theme-name=Breeze") && has(&get(&gtk3), "gtk-application-prefer-dark-theme=true"));
     assert!(has(&get(&gtk4), "gtk-application-prefer-dark-theme=true"));
-    assert_eq!(scheme.get().unwrap(), "prefer-dark");
-    assert!(sync(home, true, &scheme).unwrap().is_empty(), "a second dark sync changes nothing");
-    sync(home, false, &scheme).unwrap();
+    assert_eq!(unset.get().unwrap().as_deref(), Some("prefer-dark"));
+    assert!(sync(home, true, &unset).unwrap().0.is_empty(), "a second dark sync changes nothing");
+    sync(home, false, &unset).unwrap();
     assert!(get(&gtk3) == mine && !exists(&gtk4), "GTK files restored byte for byte");
-    assert_eq!(scheme.get().unwrap(), "default");
-    // A choice the user made while dark is theirs to keep.
-    sync(home, true, &scheme).unwrap();
-    scheme.set("prefer-light").unwrap();
-    sync(home, false, &scheme).unwrap();
-    assert_eq!(scheme.get().unwrap(), "prefer-light");
-    // No settings service: the GTK part still works and the reason is reported.
-    let absent = FakeScheme(RefCell::new(Err("gsettings is not available".into())));
-    let out = sync(home, true, &absent).unwrap();
-    assert!(out.iter().any(|line| line.contains("skipped")) && has(&get(&gtk3), "prefer-dark-theme=true"));
+    assert_eq!(unset.get().unwrap(), None, "an unset colour scheme is unset again, not 'default'");
+    // A colour scheme the user chose while dark is theirs to keep.
+    let set = scheme(Some("default"));
+    sync(home, true, &set).unwrap();
+    set.set(Some("prefer-light")).unwrap();
+    sync(home, false, &set).unwrap();
+    assert_eq!(set.get().unwrap().as_deref(), Some("prefer-light"));
+}
+
+#[test]
+fn dark_applications_keep_later_edits_and_report_what_was_not_done() {
+    use crate::appearance::sync_locked as sync;
+    let (_tmp, home) = home();
+    let home = home.as_str();
+    let gtk3 = format!("{home}/.config/gtk-3.0/settings.ini");
+    let prefs = format!("{home}/.config/doroshell/appearance.json");
+    put(&gtk3, b"[Settings]\ngtk-application-prefer-dark-theme=false\n");
+    chmod(&gtk3, 0o600);
+    sync(home, true, &scheme(None)).unwrap();
+    // An unrelated edit and a new mode while dark: light puts back only the key, and keeps both.
+    let edited = String::from_utf8(get(&gtk3)).unwrap() + "gtk-font-name=Mine 11\n";
+    put(&gtk3, edited.as_bytes());
+    chmod(&gtk3, 0o640);
+    sync(home, false, &scheme(Some("prefer-dark"))).unwrap();
+    assert_eq!(String::from_utf8(get(&gtk3)).unwrap(), "[Settings]\ngtk-application-prefer-dark-theme=false\ngtk-font-name=Mine 11\n");
+    assert_eq!(fs::metadata(&gtk3).unwrap().permissions().mode() & 0o777, 0o640);
+
+    // The colour scheme could not be set: the GTK part is recorded, the scheme is not, and the run says so.
+    let refused = FakeScheme(RefCell::new(Ok(None)), false);
+    let (lines, complete) = sync(home, true, &refused).unwrap();
+    assert!(!complete && lines.iter().any(|line| line.contains("skipped")));
+    let saved: Value = serde_json::from_slice(&get(&prefs)).unwrap();
+    assert!(saved.get(".config/gtk-3.0/settings.ini").is_some() && saved.get("colorScheme").is_none());
+    let absent = FakeScheme(RefCell::new(Err("dconf is not available".into())), true);
+    assert!(!sync(home, true, &absent).unwrap().1);
+}
+
+#[test]
+fn damaged_records_and_unreadable_files_change_nothing() {
+    use crate::appearance::sync_locked as sync;
+    let (_tmp, home) = home();
+    let home = home.as_str();
+    let gtk3 = format!("{home}/.config/gtk-3.0/settings.ini");
+    let gtk4 = format!("{home}/.config/gtk-4.0/settings.ini");
+    let prefs = format!("{home}/.config/doroshell/appearance.json");
+    let mine = b"[Settings]\ngtk-theme-name=Mine\n";
+    put(&gtk3, mine);
+    // GTK 4's file is not UTF-8: nothing is written, GTK 3 included.
+    put(&gtk4, b"[Settings]\n\xff\n");
+    assert!(sync(home, true, &scheme(None)).is_err());
+    assert!(get(&gtk3) == mine && !exists(&prefs));
+    fs::remove_file(&gtk4).unwrap();
+    // A damaged "before" is never read as "there was no file".
+    sync(home, true, &scheme(None)).unwrap();
+    let mut saved: Value = serde_json::from_slice(&get(&prefs)).unwrap();
+    saved[".config/gtk-3.0/settings.ini"]["before"] = json!("not base64!");
+    put(&prefs, saved.to_string().as_bytes());
+    let dark = get(&gtk3);
+    assert!(sync(home, false, &scheme(Some("prefer-dark"))).is_err());
+    assert!(get(&gtk3) == dark, "the user's file is not unlinked or changed");
 }

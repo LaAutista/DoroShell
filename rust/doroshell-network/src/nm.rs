@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! NetworkManager over D-Bus: one snapshot call to read, plain method calls to change.
-use crate::model::{Active, Ap, Device, IpInfo, Profile, Settings, Snapshot, Target};
+use crate::model::{self, Active, Ap, Device, IpInfo, Profile, ProfileId, Settings, Snapshot, Target};
 use gio::glib::{prelude::*, variant::ObjectPath, Variant};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+
+#[cfg(test)]
+#[path = "nm_tests.rs"]
+mod tests;
 
 pub const NAME: &str = "org.freedesktop.NetworkManager";
 pub const ROOT: &str = "/org/freedesktop/NetworkManager";
@@ -54,6 +58,8 @@ fn ip_info(props: Option<&Props>, v6: bool) -> IpInfo {
 
 pub struct Nm {
     bus: gio::DBusConnection,
+    owner: RefCell<String>,
+    versioned_writes: Cell<bool>,
     // GetSettings replies by profile path, reused while the profile's VersionId is unchanged.
     cache: RefCell<HashMap<String, Profile>>,
 }
@@ -62,7 +68,7 @@ impl Nm {
     pub fn new(bus: gio::DBusConnection) -> Self {
         // A vanished bus is shown as "NetworkManager is not running", not as a killed window.
         bus.set_exit_on_close(false);
-        Nm { bus, cache: RefCell::default() }
+        Nm { bus, owner: RefCell::default(), versioned_writes: Cell::default(), cache: RefCell::default() }
     }
 
     /// Runs `changed` on a D-Bus worker thread whenever NetworkManager signals anything.
@@ -92,15 +98,39 @@ impl Nm {
     }
 
     fn call(&self, path: &str, interface: &str, method: &str, parameters: Option<Variant>) -> Result<Variant, String> {
+        let owner = self.owner.borrow();
+        if owner.is_empty() {
+            return Err("NetworkManager is not running.".into());
+        }
+        if matches!(method, "Update2" | "Delete") && !self.versioned_writes.get() {
+            return Err("Editing saved networks requires NetworkManager 1.44 or newer.".into());
+        }
+        let interactive = matches!(method, "Update2" | "Delete" | "AddAndActivateConnection" | "ActivateConnection" | "DeactivateConnection" | "Disconnect" | "Set");
+        let (flags, timeout) = if interactive { (gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION, 120_000) } else { (gio::DBusCallFlags::NONE, 5000) };
         self.bus
-            .call_sync(Some(NAME), path, interface, method, parameters.as_ref(), None, gio::DBusCallFlags::NONE, 5000, gio::Cancellable::NONE)
+            .call_sync(Some(&owner), path, interface, method, parameters.as_ref(), None, flags, timeout, gio::Cancellable::NONE)
             .map_err(|mut error| {
+                if interactive && (error.matches(gio::IOErrorEnum::TimedOut) || error.matches(gio::DBusError::NoReply)) {
+                    return "NetworkManager has not confirmed the change. Check the saved network and connection before retrying.".into();
+                }
                 gio::DBusError::strip_remote_error(&mut error);
                 error.message().to_string()
             })
     }
 
+    fn name_owner(&self) -> String {
+        self.bus.call_sync(
+            Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetNameOwner",
+            Some(&(NAME,).to_variant()), None, gio::DBusCallFlags::NONE, 5000, gio::Cancellable::NONE,
+        ).ok().and_then(|reply| reply.child_value(0).get::<String>()).unwrap_or_default()
+    }
+
     pub fn snapshot(&self) -> Snapshot {
+        let owner = self.name_owner();
+        if *self.owner.borrow() != owner {
+            self.cache.borrow_mut().clear();
+            *self.owner.borrow_mut() = owner.clone();
+        }
         let Ok(reply) = self.call("/org/freedesktop", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects", None) else {
             return Snapshot::default();
         };
@@ -110,8 +140,12 @@ impl Nm {
             .filter_map(|entry| Some((entry.child_value(0).str()?.to_string(), entry.child_value(1).get()?)))
             .collect();
         let part = |path: &str, interface: &str| objects.get(path).and_then(|o| o.get(interface));
-        let mut snap = Snapshot { running: true, ..Snapshot::default() };
+        let mut snap = Snapshot { running: true, owner, ..Snapshot::default() };
+        self.versioned_writes.set(false);
         if let Some(root) = part(ROOT, NAME) {
+            let version = text(root, "Version");
+            let mut numbers = version.split('.').take(2).map(str::parse::<u32>);
+            self.versioned_writes.set(matches!((numbers.next(), numbers.next()), (Some(Ok(major)), Some(Ok(minor))) if (major, minor) >= (1, 44)));
             snap.wireless = flag(root, "WirelessEnabled");
             snap.hardware = flag(root, "WirelessHardwareEnabled");
             snap.connectivity = number(root, "Connectivity");
@@ -225,23 +259,53 @@ impl Nm {
         &self.bus
     }
     /// Runs NetworkManager's connectivity check now and waits for it: an NMConnectivityState.
-    pub fn check_connectivity(&self) -> Result<u32, String> {
+    pub fn check_connectivity(&self, owner: &str) -> Result<u32, String> {
+        if owner.is_empty() { return Err("NetworkManager is not running.".into()); }
         // The check itself may take up to about 20 seconds on a network that does not answer.
         let reply = self
             .bus
-            .call_sync(Some(NAME), ROOT, NAME, "CheckConnectivity", None, None, gio::DBusCallFlags::NONE, 60_000, gio::Cancellable::NONE)
+            .call_sync(Some(owner), ROOT, NAME, "CheckConnectivity", None, None, gio::DBusCallFlags::NONE, 60_000, gio::Cancellable::NONE)
             .map_err(|mut error| {
                 gio::DBusError::strip_remote_error(&mut error);
                 error.message().to_string()
             })?;
         reply.child_value(0).get::<u32>().ok_or_else(|| "NetworkManager gave no connectivity state.".into())
     }
-    /// Replaces a saved profile, refused by NetworkManager if it changed since `version`.
-    pub fn update(&self, profile: &str, settings: &Settings, version: u64) -> Result<(), String> {
-        let options = HashMap::from([("version-id".to_string(), version.to_variant())]);
-        self.call(profile, PROFILE, "Update2", Some((settings.clone(), 0u32, options).to_variant())).map(drop)
+    /// Keep the original persistence mode and let the daemon reject concurrent profile edits.
+    pub fn update(&self, id: &ProfileId, settings: &Settings) -> Result<(), String> {
+        self.check_profile(id)?;
+        let options = HashMap::from([("version-id".to_string(), id.version.to_variant())]);
+        let mut settings = settings.clone();
+        for family in ["ipv4", "ipv6"] {
+            if let Some(group) = settings.get_mut(family) {
+                // GetSettings exposes both forms. NM gives the lossy legacy input precedence.
+                for (modern, legacy) in [("address-data", "addresses"), ("route-data", "routes"), ("dns-data", "dns")] {
+                    if group.contains_key(modern) {
+                        group.remove(legacy);
+                    }
+                }
+            }
+        }
+        self.call(&id.path, PROFILE, "Update2", Some((settings, 0u32, options).to_variant())).map(drop)
     }
-    pub fn delete(&self, profile: &str) -> Result<(), String> {
-        self.call(profile, PROFILE, "Delete", None).map(drop)
+    fn check_profile(&self, id: &ProfileId) -> Result<(), String> {
+        if id.version == 0 || !self.versioned_writes.get() {
+            return Err("Editing saved networks requires NetworkManager 1.44 or newer.".into());
+        }
+        if *self.owner.borrow() == id.owner && self.name_owner() == id.owner {
+            let settings: Option<Settings> = self.call(&id.path, PROFILE, "GetSettings", None)?.child_value(0).get();
+            if settings.is_some_and(|s| model::text(&s, "connection", "uuid") == id.uuid) {
+                return Ok(());
+            }
+        }
+        Err("The saved network changed. Open it again.".into())
+    }
+    pub fn delete(&self, id: &ProfileId) -> Result<(), String> {
+        self.check_profile(id)?;
+        let version = self.call(&id.path, "org.freedesktop.DBus.Properties", "Get", Some((PROFILE, "VersionId").to_variant()))?;
+        if version.child_value(0).as_variant().and_then(|v| v.get::<u64>()) != Some(id.version) {
+            return Err("The saved network changed. Open it again.".into());
+        }
+        self.call(&id.path, PROFILE, "Delete", None).map(drop)
     }
 }

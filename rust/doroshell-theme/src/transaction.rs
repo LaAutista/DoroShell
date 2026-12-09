@@ -454,10 +454,15 @@ pub fn ui_scale(home: &str) -> f32 {
 }
 
 pub fn change(home: &str, preset: &str, preview: bool, restore: bool, wm: &dyn Wm) -> Res<Vec<String>> {
+    let _lock = if preview { None } else { Some(lock(home)?) };
+    change_locked(home, preset, preview, restore, wm)
+}
+
+/// `change` for a caller that already holds the theme lock (a preview needs none).
+pub fn change_locked(home: &str, preset: &str, preview: bool, restore: bool, wm: &dyn Wm) -> Res<Vec<String>> {
     let new_names = paths(&edits(preset, false, 1.0)?);
     let old_names = paths(&edits(preset, true, 1.0)?);
     let union: BTreeSet<String> = new_names.union(&old_names).cloned().collect();
-    let _lock = if preview { None } else { Some(lock(home)?) };
     // The installer is mid-way through exchanging releases and owns the receipt until it finishes.
     if !preview && fs::symlink_metadata(format!("{home}/.local/state/doroshell-native/theme-handoff.json")).is_ok() {
         return Err("A DoroShell update is in progress. Finish or recover it before changing the theme.".into());

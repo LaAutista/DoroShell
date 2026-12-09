@@ -4,7 +4,8 @@ use gio::glib::{self, prelude::*, Variant};
 use std::collections::{BTreeMap, HashMap};
 
 /// A connection profile in NetworkManager's D-Bus form (a{sa{sv}}).
-pub type Settings = HashMap<String, HashMap<String, Variant>>;
+pub type Group = HashMap<String, Variant>;
+pub type Settings = HashMap<String, Group>;
 
 // NM80211ApFlags / NM80211ApSecurityFlags / NMDeviceWifiCapabilities / NMDeviceState values.
 pub const AP_PRIVACY: u32 = 0x1;
@@ -15,6 +16,7 @@ pub const SEC_OWE: u32 = 0x800;
 pub const SEC_OWE_TM: u32 = 0x1000;
 pub const SEC_SUITE_B_192: u32 = 0x2000;
 const HOTSPOT_CAPS: u32 = 0x40 | 0x20 | 0x8; // AP | RSN | CCMP
+pub const ACTIVE_ACTIVATING: u32 = 1;
 pub const ACTIVE_ACTIVATED: u32 = 2;
 pub const ACTIVE_DEACTIVATED: u32 = 4;
 
@@ -70,6 +72,14 @@ pub struct Profile {
     pub settings: Settings,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProfileId {
+    pub owner: String,
+    pub path: String,
+    pub uuid: String,
+    pub version: u64,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Active {
     pub id: String,
@@ -79,6 +89,7 @@ pub struct Active {
 
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
+    pub owner: String,
     pub running: bool,
     pub wireless: bool,
     pub hardware: bool,
@@ -190,6 +201,18 @@ fn profile_matches(ap: &Ap, settings: &Settings) -> bool {
 }
 
 impl Snapshot {
+    pub fn profile_id(&self, path: &str) -> Option<ProfileId> {
+        let profile = self.profiles.get(path)?;
+        let uuid = text(&profile.settings, "connection", "uuid");
+        if uuid.is_empty() || self.owner.is_empty() {
+            return None;
+        }
+        Some(ProfileId { owner: self.owner.clone(), path: path.into(), uuid, version: profile.version })
+    }
+
+    pub fn matches(&self, id: &ProfileId) -> bool {
+        self.profile_id(&id.path).as_ref() == Some(id)
+    }
     pub fn device(&self, path: &str) -> Option<&Device> {
         self.devices.iter().find(|d| d.path == path)
     }

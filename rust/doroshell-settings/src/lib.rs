@@ -80,18 +80,21 @@ fn run_steps(ui: &Hub, steps: Vec<Step>, done: impl FnOnce(&Hub, Result<String, 
     });
 }
 
-/// Ask doroshell-theme what is in effect and show it; the pending choices are reset to it.
-fn refresh(ui: &Hub, theme: &Option<PathBuf>) {
+/// Ask doroshell-theme what is in effect and show it. The pending choices are reset to it, unless `keep`
+/// (after a failed Apply: what was chosen stays chosen, to try again).
+fn refresh(ui: &Hub, theme: &Option<PathBuf>, keep: bool) {
     let Some(exe) = theme.clone() else { return };
-    run_steps(ui, vec![(exe, vec!["--status".into()])], |ui, result| {
+    run_steps(ui, vec![(exe, vec!["--status".into()])], move |ui, result| {
         let text = match result.as_deref().map(|output| (output, hub::theme_status(output))) {
             Ok((_, Some((index, managed, dark)))) => {
                 // An unmanaged desktop has no DoroShell preset in effect: no tile is selected.
                 let current = if managed { index as i32 } else { -1 };
                 ui.set_current_preset(current);
-                ui.set_preset(current);
                 ui.set_current_dark_apps(dark);
-                ui.set_dark_apps(dark);
+                if !keep {
+                    ui.set_preset(current);
+                    ui.set_dark_apps(dark);
+                }
                 paint(ui, index);
                 if managed { format!("Current DoroShell theme: {}", hub::PRESETS[index].1) } else { "Using the desktop's own theme. Choose a DoroShell theme and press Apply.".into() }
             }
@@ -146,13 +149,33 @@ pub fn wire(ui: &Hub, bin: &Path) {
     ui.set_pages(model(pages.into_iter().map(model).collect()));
     ui.set_sources(model(hub::SOURCES.iter().map(|(_, label)| SharedString::from(*label)).collect()));
 
-    // Back and forward walk the pages visited, as in a file manager.
-    let history = Rc::new(RefCell::new((vec![0], 0usize)));
+    // Search finds categories (negative ids: -1 - page) and links by their words.
+    let search = move |query: &str| -> ModelRc<Entry> {
+        let query = query.trim().to_lowercase();
+        let found = |words: &str| words.to_lowercase().contains(&query);
+        let mut rows: Vec<Entry> = hub::CATEGORIES
+            .iter()
+            .enumerate()
+            .skip(1)
+            .filter(|(_, (title, description, _))| found(title) || found(description))
+            .map(|(page, (title, _, _))| Entry { id: -1 - page as i32, label: (*title).into(), enabled: true, note: SharedString::new() })
+            .collect();
+        rows.extend(entries.iter().filter(|entry| found(&entry.label)).cloned());
+        model(rows)
+    };
+
+    // Back and forward walk the pages visited, as in a file manager; a search page keeps its query.
+    let history = Rc::new(RefCell::new((vec![(0, SharedString::new())], 0usize)));
     let show = {
-        let history = history.clone();
+        let (history, search) = (history.clone(), search.clone());
         move |ui: &Hub| {
             let (visited, at) = &*history.borrow();
-            ui.set_page(visited[*at]);
+            let (page, query) = visited[*at].clone();
+            if page == SEARCH {
+                ui.set_results(search(&query));
+            }
+            ui.set_search(query);
+            ui.set_page(page);
             ui.set_can_back(*at > 0);
             ui.set_can_forward(at + 1 < visited.len());
         }
@@ -163,13 +186,10 @@ pub fn wire(ui: &Hub, bin: &Path) {
         if page == ui.get_page() {
             return;
         }
-        if page != SEARCH {
-            ui.set_search(SharedString::new());
-        }
         {
             let (visited, at) = &mut *visit.borrow_mut();
             visited.truncate(*at + 1);
-            visited.push(page);
+            visited.push((page, if page == SEARCH { ui.get_search() } else { SharedString::new() }));
             *at += 1;
         }
         go(&ui);
@@ -177,12 +197,15 @@ pub fn wire(ui: &Hub, bin: &Path) {
     let (weak, visit, go) = (ui.as_weak(), history.clone(), show.clone());
     ui.on_back(move || {
         let Some(ui) = weak.upgrade() else { return };
-        let moved = { let (_, at) = &mut *visit.borrow_mut(); at.checked_sub(1).map(|to| *at = to).is_some() };
+        let moved = {
+            let (_, at) = &mut *visit.borrow_mut();
+            at.checked_sub(1).map(|to| *at = to).is_some()
+        };
         if moved {
             go(&ui);
         }
     });
-    let (weak, visit) = (ui.as_weak(), history);
+    let (weak, visit) = (ui.as_weak(), history.clone());
     ui.on_forward(move || {
         let Some(ui) = weak.upgrade() else { return };
         let moved = {
@@ -194,26 +217,19 @@ pub fn wire(ui: &Hub, bin: &Path) {
         }
     });
 
-    // Search finds categories (negative ids: -1 - page) and links by their words.
     let weak = ui.as_weak();
     ui.on_searched(move |text| {
         let Some(ui) = weak.upgrade() else { return };
-        let query = text.trim().to_lowercase();
-        if query.is_empty() {
+        if text.trim().is_empty() {
             ui.invoke_navigate(0);
-            return;
+        } else if ui.get_page() == SEARCH {
+            // Typing on the results page refines this history entry instead of adding one.
+            let (visited, at) = &mut *history.borrow_mut();
+            visited[*at].1 = text.clone();
+            ui.set_results(search(&text));
+        } else {
+            ui.invoke_navigate(SEARCH);
         }
-        let found = |words: &str| words.to_lowercase().contains(&query);
-        let mut rows: Vec<Entry> = hub::CATEGORIES
-            .iter()
-            .enumerate()
-            .skip(1)
-            .filter(|(_, (title, description, _))| found(title) || found(description))
-            .map(|(page, (title, _, _))| Entry { id: -1 - page as i32, label: (*title).into(), enabled: true, note: SharedString::new() })
-            .collect();
-        rows.extend(entries.iter().filter(|entry| found(&entry.label)).cloned());
-        ui.set_results(model(rows));
-        ui.invoke_navigate(SEARCH);
     });
 
     let weak = ui.as_weak();
@@ -237,14 +253,14 @@ pub fn wire(ui: &Hub, bin: &Path) {
     let scale = hub::saved_scale();
     ui.set_current_scale(scale);
     ui.set_scale(scale);
-    refresh(ui, &theme);
+    refresh(ui, &theme, false);
 
     let (weak, exe) = (ui.as_weak(), theme.clone());
     ui.on_theme(move |operation| {
         let (Some(ui), Some(path)) = (weak.upgrade(), exe.clone()) else { return };
         let exe = exe.clone();
         run_steps(&ui, vec![(path, vec![operation.to_string()])], move |ui, result| match result {
-            Ok(_) => refresh(ui, &exe),
+            Ok(_) => refresh(ui, &exe, false),
             Err(output) => ui.set_error(output.trim().into()),
         });
     });
@@ -260,19 +276,19 @@ pub fn wire(ui: &Hub, bin: &Path) {
                 }
                 return;
             }
-            let (theme, scale) = (theme.clone(), ui.get_scale());
-            run_steps(ui, steps, move |ui, result| match result {
-                Ok(_) => {
-                    ui.set_current_scale(scale);
-                    if close {
+            let theme = theme.clone();
+            run_steps(ui, steps, move |ui, result| {
+                // The scale that was saved, whatever step failed after saving it.
+                ui.set_current_scale(hub::saved_scale());
+                match result {
+                    Ok(_) if close => {
                         let _ = ui.hide();
-                    } else {
-                        refresh(ui, &theme);
                     }
-                }
-                Err(output) => {
-                    ui.set_error(output.trim().into());
-                    refresh(ui, &theme);
+                    Ok(_) => refresh(ui, &theme, false),
+                    Err(output) => {
+                        ui.set_error(output.trim().into());
+                        refresh(ui, &theme, true);
+                    }
                 }
             });
         }
