@@ -97,7 +97,7 @@ pub fn sync_parent(name: &Path) -> Result<()> {
     File::open(name.parent().ok_or("Missing parent directory")?)?.sync_all()?;
     Ok(())
 }
-pub fn atomic(name: &Path, data: &[u8], mode: u32) -> Result<()> {
+fn stage_file(name: &Path, data: &[u8], mode: u32) -> Result<NamedTempFile> {
     if mode > 0o777 {
         return Err("Invalid file mode".into());
     }
@@ -108,7 +108,15 @@ pub fn atomic(name: &Path, data: &[u8], mode: u32) -> Result<()> {
     tmp.as_file()
         .set_permissions(fs::Permissions::from_mode(mode))?;
     tmp.as_file().sync_all()?;
-    tmp.persist(name)?;
+    Ok(tmp)
+}
+pub fn atomic(name: &Path, data: &[u8], mode: u32) -> Result<()> {
+    stage_file(name, data, mode)?.persist(name)?;
+    sync_parent(name)
+}
+pub(crate) fn create_new(name: &Path, state: &Value) -> Result<()> {
+    let mode = state["mode"].as_u64().ok_or("Missing launcher mode")? as u32;
+    stage_file(name, &bytes(state)?, mode)?.persist_noclobber(name)?;
     sync_parent(name)
 }
 pub fn write(name: &Path, state: &Value) -> Result<()> {
@@ -121,6 +129,19 @@ pub fn write(name: &Path, state: &Value) -> Result<()> {
         };
     }
     atomic(name, &bytes(state)?, state["mode"].as_u64().unwrap() as u32)
+}
+pub fn native_route(file: &Path, args: &[String]) -> Result<Vec<u8>> {
+    if fs::metadata(file)?.len() > 512 * 1024 {
+        return Err("Native route loader exceeds 512 KiB".into());
+    }
+    let mut data = fs::read(file)?;
+    let payload = serde_json::to_vec(args)?;
+    if !data.starts_with(b"\x7fELF") || data.len() > 512 * 1024 || payload.len() > 65536 {
+        return Err("Invalid native route payload".into());
+    }
+    data.extend(&payload);
+    data.extend(format!("{:08x}", payload.len()).bytes());
+    Ok(data)
 }
 pub fn desktop_quote(token: &str) -> Result<String> {
     if token.bytes().any(|c| c < 32 || c == 127) {

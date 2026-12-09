@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+RC2 upgrades now install missing `doroshell-update` and `doroshell-remove` commands. Previously migrated accounts get them on their next update. The updater follows the installed release channel, and personal commands at either path are preserved.
+
 Click the red × beside a window in a taskbar group to close just that window. The application can still ask you to save your work.
 
 UI scale now reaches more of the desktop. Start opens at the chosen size instead of cutting off its

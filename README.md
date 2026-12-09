@@ -38,7 +38,7 @@ If an installation is interrupted, rerun the installation command with `--recove
 ~/.local/share/doroshell/native/current/bin/doroshell-maintenance rollback
 ```
 
-To remove the native configuration, run `~/.local/share/doroshell/native/current/bin/doroshell-maintenance remove`. On a migrated account this restores RC2 first. Running the restored removal command then removes RC2. Recovery checks the recorded files and reports conflicting personal edits.
+To remove the native configuration, run `~/.local/share/doroshell/native/current/bin/doroshell-maintenance remove`. On a migrated account this restores RC2 first; if RC2 had its own `doroshell-remove`, running it then removes RC2. Recovery checks the recorded files and reports conflicting personal edits.
 
 ## Building and testing
 

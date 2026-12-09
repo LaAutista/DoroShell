@@ -119,7 +119,7 @@ pub(super) fn deploy(current: &Path, o: &Options, mode: &str, legacy: bool) -> R
     }
     run(&mut cmd)?;
     if legacy && mode == "remove" {
-        println!("Restored RC2. Run the restored doroshell-remove command to remove RC2.");
+        println!("Restored the previous RC2 installation.");
     }
     Ok(())
 }
@@ -454,6 +454,37 @@ fn setup(rust: &Path, o: &Options, action: &str) -> Command {
     cmd
 }
 
+fn supports_migrated_commands(runtime: &Path, home: &Path) -> Result<bool> {
+    let probe = Command::new(runtime.join("bin/doroshell-migrate"))
+        .arg("--capabilities")
+        .env("HOME", home)
+        .output()?;
+    match probe.status.code() {
+        Some(0) => Ok(probe
+            .stdout
+            .split(u8::is_ascii_whitespace)
+            .any(|cap| cap == b"maintenance-commands-v1")),
+        Some(1 | 2) => Ok(false), // The previous CLI rejects an unknown option.
+        _ => Err(format!("Cannot check the target migration helper: {}", probe.status).into()),
+    }
+}
+
+// Release the new registrations before the exchange. Even an older maintenance
+// binary can then finish a switch interrupted immediately after the exchange.
+fn handoff_commands(home: &Path, source: &Path, target: &Path) -> Result<()> {
+    let state = home.join(".local/state/doroshell-native");
+    if (!state.join("migration-update.json").try_exists()?
+        && !state.join("migration-remove.json").try_exists()?)
+        || supports_migrated_commands(target, home)?
+    {
+        return Ok(());
+    }
+    run(Command::new(source.join("bin/doroshell-migrate"))
+        .arg("--release-commands")
+        .arg("--home")
+        .arg(home))
+}
+
 // Restore any work performed while the original executable was still selected.
 fn cancel_stage(root: &Path, p: &Change, o: &Options) -> Result<()> {
     let current = root.join("current");
@@ -472,7 +503,16 @@ fn cancel_stage(root: &Path, p: &Change, o: &Options) -> Result<()> {
             .arg(&staged))?;
     }
     switch_workspace(&staged, &current, o, "--prepare-session")?;
-    if downgrade(&current, &staged, SESSION)? || downgrade(&current, &staged, DISPLAY_RESTORE)? {
+    let restore_commands = p.legacy
+        && o.home
+            .join(".local/state/doroshell-native/migration.json")
+            .is_file()
+        && supports_migrated_commands(&current, &o.home)?
+        && !supports_migrated_commands(&staged, &o.home)?;
+    if restore_commands
+        || downgrade(&current, &staged, SESSION)?
+        || downgrade(&current, &staged, DISPLAY_RESTORE)?
+    {
         deploy(&current, o, "recover", p.legacy)?;
         deploy(&current, o, "refresh", p.legacy)?;
     }
@@ -563,6 +603,9 @@ pub(super) fn resume(root: &Path, options: &Options) -> Result<()> {
         let next = stage.join("activation");
         if selected(&next)?.as_ref() != Some(&p.release) {
             return Err("Incomplete staged runtime; preserving current build".into());
+        }
+        if p.legacy && p.previous != "none" {
+            handoff_commands(&o.home, &current, &next)?;
         }
         if p.stage != p.release.id {
             remove_options(root, &o, Some(&p.previous), None)?;

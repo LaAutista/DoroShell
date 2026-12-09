@@ -23,6 +23,12 @@ pub fn wm_props(workspace: bool) -> &'static [(&'static str, &'static str, &'sta
     }
 }
 const RECENT: &str = ".config/autostart/doroshell-recent-programs.desktop";
+pub const UPDATE_COMMAND: &str = ".local/bin/doroshell-update";
+pub const REMOVE_COMMAND: &str = ".local/bin/doroshell-remove";
+pub const MIGRATION_COMMANDS: &[(&str, &str)] = &[
+    (UPDATE_COMMAND, "migration-update"),
+    (REMOVE_COMMAND, "migration-remove"),
+];
 pub const DISPLAY_LOGIN: &str = ".config/autostart/doroshell-display-restore.desktop";
 pub const DESKTOP: &str = ".config/autostart/lxqt-desktop.desktop";
 const INPUT_AUTO: &str = ".config/autostart/doroshell-input-defaults.desktop";
@@ -37,7 +43,7 @@ pub struct Entry {
 }
 impl Entry {
     pub fn key(&self) -> String {
-        if self.name.starts_with(".config/") || self.name == WM_LAUNCHER {
+        if self.name.starts_with(".config/") || self.name.starts_with(".local/") {
             self.name.to_owned()
         } else {
             format!(".local/share/applications/{}.desktop", self.name)
@@ -154,6 +160,22 @@ pub fn entries(scope: &str) -> Result<Vec<Entry>> {
         }],
         "desktop" => vec![ent(DESKTOP, "doroshell-desktop", "", "", "", ""), DISPLAY],
         "display-restore" => vec![DISPLAY],
+        "migration-update" => vec![ent(
+            UPDATE_COMMAND,
+            "doroshell-maintenance",
+            "",
+            "",
+            "",
+            "update",
+        )],
+        "migration-remove" => vec![ent(
+            REMOVE_COMMAND,
+            "doroshell-maintenance",
+            "",
+            "",
+            "",
+            "remove",
+        )],
         "input" => vec![
             ent(
                 "lxqt-config-input",
@@ -649,6 +671,18 @@ pub fn desired(
     }
     let ex = bin.join(entry.exe);
     let exe = executable(&ex)?;
+    if matches!(entry.name, UPDATE_COMMAND | REMOVE_COMMAND) {
+        if original != &absent() {
+            return Err(format!("Preserving existing maintenance command: {}", entry.name).into());
+        }
+        let loader = bin.join("doroshell-route");
+        executable(&loader)?;
+        // Without an explicit channel, maintenance follows the selected runtime's release receipt.
+        return Ok(present(
+            &native_route(&loader, &[exe.into(), entry.option.into()])?,
+            0o755,
+        ));
+    }
     let raw = match entry.name {
         DESKTOP => {
             const DEFAULT:&str="[Desktop Entry]\nType=Application\nName=DoroShell desktop\nOnlyShowIn=LXQt;\nX-LXQt-Module=true\nExec=pcmanfm-qt --desktop --profile=lxqt\n";

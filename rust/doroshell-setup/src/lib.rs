@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 pub mod cli;
 mod config;
-pub use config::network_entry;
+pub use config::{network_entry, MIGRATION_COMMANDS, REMOVE_COMMAND, UPDATE_COMMAND};
 mod deferred;
 pub mod files;
 mod reapply;

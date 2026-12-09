@@ -112,6 +112,9 @@ pub(crate) fn validate_scope(scope: &str, j: &Value) -> Result<()> {
         return Err("Invalid launcher journal inventory".into());
     }
     for (key, row) in j["files"].as_object().unwrap() {
+        if matches!(key.as_str(), UPDATE_COMMAND | REMOVE_COMMAND) && row["original"] != absent() {
+            return Err("A migration-created command must have been absent originally".into());
+        }
         if row["after"] == absent()
             && !(j.get("legacy").is_some() && matches!(key.as_str(), OLD_RC | OLD_SNAP))
         {
@@ -209,7 +212,11 @@ pub(crate) fn finish(home: &Path, file: &Path, j: &mut Value) -> Result<()> {
         let current = read(f)?;
         let dest = transition(k, &current, before, target, workspace)?;
         if dest != current {
-            write(f, &dest)?;
+            if matches!(k.as_str(), UPDATE_COMMAND | REMOVE_COMMAND) && current == absent() {
+                create_new(f, &dest)?;
+            } else {
+                write(f, &dest)?;
+            }
         }
     }
     for (k, (f, _, target)) in &endpoints {
@@ -391,11 +398,14 @@ fn switch_files(
     save(&file, &next)?;
     finish(home, &file, &mut next)
 }
-/// A Python RC2 migration owns the desktop through its original wallpaper
-/// receipt. Keep the auxiliary display registration in a separate setup receipt
-/// so the old migration helper can still validate every one of its files.
-pub fn migration_display(home: &Path, bin: &Path, op: &str) -> Result<()> {
-    const SCOPE: &str = "display-restore";
+/// Keep Rust additions outside the RC2 migration journal, which older helpers validate strictly.
+pub fn migration_registration(home: &Path, bin: &Path, scope: &str, op: &str) -> Result<()> {
+    if !matches!(
+        scope,
+        "display-restore" | "migration-update" | "migration-remove"
+    ) {
+        return Err("Unknown migration registration".into());
+    }
     home_ok(home)?;
     let _lock = if matches!(op, "plan" | "check-undo") {
         None
@@ -406,16 +416,16 @@ pub fn migration_display(home: &Path, bin: &Path, op: &str) -> Result<()> {
         )?)?)
     };
     if op == "check-undo" {
-        let (_, j) = load(&receipt(home, SCOPE)?, SCOPE)?;
+        let (_, j) = load(&receipt(home, scope)?, scope)?;
         if !j.is_null() {
             check(home, &j["files"], "after", "after", false)?;
         }
         return Ok(());
     }
     if !matches!(op, "plan" | "apply" | "undo" | "recover") {
-        return Err("Unknown display registration operation".into());
+        return Err("Unknown migration registration operation".into());
     }
-    switch_files(home, bin, SCOPE, op, false)
+    switch_files(home, bin, scope, op, false)
 }
 
 fn switch(home: &Path, bin: &Path, scope: &str, op: &str, claim_workspace: bool) -> Result<()> {

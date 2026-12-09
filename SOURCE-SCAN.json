@@ -148,6 +148,7 @@
     "rust/doroshell-migrate/src/panel.rs",
     "rust/doroshell-migrate/src/workspace.rs",
     "rust/doroshell-migrate/tests/ownership.rs",
+    "rust/doroshell-migrate/tests/support/maintenance_commands.rs",
     "rust/doroshell-migrate/tests/workspace_session.rs",
     "rust/doroshell-modules/Cargo.toml",
     "rust/doroshell-modules/README.md",
@@ -237,8 +238,8 @@
     "wallpaper/dorowallpaper.h",
     "wallpaper/dorowallpapercontrols.h"
   ],
-  "file_count": 236,
-  "source_payload_count": 234,
+  "file_count": 237,
+  "source_payload_count": 235,
   "checks": [
     "Tracked regular UTF-8 source and explicitly hash-catalogued artwork; no executable binaries or symlinks",
     "Payload hashes and complete file inventory checked",

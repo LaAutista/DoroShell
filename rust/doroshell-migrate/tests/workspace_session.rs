@@ -29,6 +29,7 @@ fn exercise() -> Result<()> {
         "doroshell-start",
         "doroshell-settings",
         "doroshell-network",
+        "doroshell-maintenance",
         "xfwm4",
         "xfconf-query",
     ] {

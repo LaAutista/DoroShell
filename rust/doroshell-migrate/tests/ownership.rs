@@ -279,6 +279,109 @@ fn owned_routes_refresh_and_undo_without_mutating_rc2_or_user_data() -> Result<(
     assert_eq!(f.raw(START)?, f.original[START]);
     Ok(())
 }
+const UPDATE: &str = ".local/bin/doroshell-update";
+const REMOVE: &str = ".local/bin/doroshell-remove";
+const UPDATE_RECEIPT: &str = ".local/state/doroshell-native/migration-update.json";
+const REMOVE_RECEIPT: &str = ".local/state/doroshell-native/migration-remove.json";
+
+#[path = "support/maintenance_commands.rs"]
+mod maintenance_commands;
+
+#[test]
+fn missing_commands_are_registered_on_migration_and_on_refresh_of_an_older_journal() -> Result<()> {
+    let mut f = Fixture::menu()?;
+    f.run("--plan", true)?;
+    for name in [UPDATE, REMOVE, UPDATE_RECEIPT, REMOVE_RECEIPT] {
+        assert_eq!(f.raw(name)?, absent());
+    }
+    f.run("--apply", true)?;
+    let legacy_journal = f.raw(RECORD)?;
+    for pass in 0..2 {
+        for (name, command, receipt) in [
+            (UPDATE, "update", UPDATE_RECEIPT),
+            (REMOVE, "remove", REMOVE_RECEIPT),
+        ] {
+            assert_eq!(
+                f.argv(name)?,
+                [
+                    f.bin.join("doroshell-maintenance").to_str().unwrap(),
+                    command
+                ]
+            );
+            assert_eq!(f.raw(name)?["mode"], 0o755);
+            let r: Value = serde_json::from_slice(&bytes(&f.raw(receipt)?)?)?;
+            assert_eq!(r["files"][name]["original"], absent());
+            assert!(f.journal()?["files"].get(name).is_none());
+        }
+        if pass == 0 {
+            f.run("--release-commands", true)?;
+            for name in [UPDATE, REMOVE, UPDATE_RECEIPT, REMOVE_RECEIPT] {
+                assert_eq!(f.raw(name)?, absent());
+            }
+            // This is exactly the pre-feature state: the original v1 receipt, no core receipt or commands.
+            assert_eq!(f.raw(RECORD)?, legacy_journal);
+            assert_eq!(f.raw(".local/state/doroshell-native/core.json")?, absent());
+            f.advance()?;
+            f.run("--refresh", true)?;
+        }
+    }
+    let recorded = f.raw(UPDATE_RECEIPT)?;
+    f.run("--apply", true)?;
+    assert_eq!(f.raw(UPDATE_RECEIPT)?, recorded);
+    f.run("--undo", true)?;
+    for name in [RECORD, UPDATE, REMOVE, UPDATE_RECEIPT, REMOVE_RECEIPT] {
+        assert_eq!(f.raw(name)?, absent());
+    }
+    for (key, original) in &f.original {
+        assert_eq!(&f.raw(key)?, original);
+    }
+    Ok(())
+}
+
+#[test]
+fn personal_commands_are_never_claimed_and_an_edited_owned_command_stops_release() -> Result<()> {
+    use std::os::unix::fs::symlink;
+    let mut f = Fixture::menu()?;
+    symlink("my-missing-updater", f.home.join(UPDATE))?;
+    f.run("--apply", true)?;
+    assert_eq!(f.raw(UPDATE_RECEIPT)?, absent());
+    let owned = f.raw(REMOVE)?;
+    atomic(&f.home.join(REMOVE), b"personal replacement", 0o750)?;
+    for action in ["--refresh", "--undo", "--release-commands"] {
+        f.run(action, false)?;
+        assert_eq!(fs::read(f.home.join(REMOVE))?, b"personal replacement");
+        assert!(f.home.join(REMOVE_RECEIPT).is_file());
+    }
+    write(&f.home.join(REMOVE), &owned)?;
+    f.run("--undo", true)?;
+    assert_eq!(
+        fs::read_link(f.home.join(UPDATE))?,
+        Path::new("my-missing-updater")
+    );
+    assert_eq!(f.raw(REMOVE)?, absent());
+    fs::remove_file(f.home.join(UPDATE))?;
+    f.put(REMOVE, "personal remove", 0o700)?;
+    f.run("--apply", true)?;
+    assert_eq!(f.raw(REMOVE_RECEIPT)?, absent());
+    f.run("--undo", true)?;
+    assert_eq!(f.raw(REMOVE)?, f.original[REMOVE]);
+    assert_eq!(f.raw(UPDATE)?, absent());
+    Ok(())
+}
+
+#[test]
+fn an_incomplete_rc2_maintenance_receipt_is_never_reinterpreted_as_a_missing_command() -> Result<()>
+{
+    let mut f = Fixture::menu()?;
+    f.module("maintenance", &[(UPDATE, "['--channel', 'stable']", 0o755)])?;
+    f.run("--apply", false)?;
+    assert_eq!(f.raw(UPDATE)?, f.original[UPDATE]);
+    for key in [RECORD, REMOVE, UPDATE_RECEIPT, REMOVE_RECEIPT] {
+        assert_eq!(f.raw(key)?, absent());
+    }
+    Ok(())
+}
+
 #[test]
 fn interrupted_transactions_reject_conflicts_before_recovery() -> Result<()> {
     let f = Fixture::full()?;

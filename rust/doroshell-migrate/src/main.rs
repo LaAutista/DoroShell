@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 mod panel;
 mod workspace;
-use doroshell_setup::files::*;
+use doroshell_setup::{files::*, MIGRATION_COMMANDS, REMOVE_COMMAND, UPDATE_COMMAND};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -73,16 +73,8 @@ const SURFACES: &[(&str, &str, &str)] = &[
         ".local/bin/doroshell-wallpaper",
         "doroshell-wallpaper",
     ),
-    (
-        "maintenance",
-        ".local/bin/doroshell-update",
-        "doroshell-maintenance",
-    ),
-    (
-        "maintenance",
-        ".local/bin/doroshell-remove",
-        "doroshell-maintenance",
-    ),
+    ("maintenance", UPDATE_COMMAND, "doroshell-maintenance"),
+    ("maintenance", REMOVE_COMMAND, "doroshell-maintenance"),
 ];
 fn receipt(module: &str) -> String {
     if module == "menu" {
@@ -118,20 +110,6 @@ fn utf(p: &Path) -> Result<String> {
     Ok(p.to_str()
         .ok_or("Expected a UTF-8 desktop path")?
         .to_owned())
-}
-fn route(args: &[String]) -> Result<Vec<u8>> {
-    let file = exe("doroshell-route")?;
-    if fs::metadata(&file)?.len() > 512 * 1024 {
-        return Err("Native route loader exceeds 512 KiB".into());
-    }
-    let mut data = fs::read(file)?;
-    let payload = serde_json::to_vec(args)?;
-    if !data.starts_with(b"\x7fELF") || data.len() > 512 * 1024 || payload.len() > 65536 {
-        return Err("Invalid native route payload".into());
-    }
-    data.extend(&payload);
-    data.extend(format!("{:08x}", payload.len()).bytes());
-    Ok(data)
 }
 fn verify(
     home: &Path,
@@ -288,7 +266,7 @@ fn replace(home: &Path, name: &str, command: &str, original: &Value) -> Result<V
     if name.ends_with("input-defaults.desktop") {
         args.push("--first-login".into());
     }
-    if name.ends_with("doroshell-update") {
+    if name == UPDATE_COMMAND {
         let old = String::from_utf8_lossy(&before);
         args.extend([
             "update".into(),
@@ -300,13 +278,13 @@ fn replace(home: &Path, name: &str, command: &str, original: &Value) -> Result<V
             },
         ]);
     }
-    if name.ends_with("doroshell-remove") {
+    if name == REMOVE_COMMAND {
         args.push("remove".into());
     }
     let data = if name.ends_with(".desktop") {
         desktop_command(std::str::from_utf8(&before)?, &args)?
     } else {
-        route(&args)?
+        native_route(&exe("doroshell-route")?, &args)?
     };
     Ok(present(&data, mode))
 }
@@ -367,14 +345,67 @@ fn load(home: &Path) -> Result<Option<Value>> {
     Ok(Some(j))
 }
 const DESKTOP_ROUTE: &str = ".config/autostart/lxqt-desktop.desktop";
-const DISPLAY_RECEIPT: &str = ".local/state/doroshell-native/display-restore.json";
-fn display(home: &Path, op: &str) -> Result<()> {
+fn registered(home: &Path, scope: &str) -> Result<bool> {
+    Ok(path(home, &format!(".local/state/doroshell-native/{scope}.json"))?.try_exists()?)
+}
+fn registration(home: &Path, scope: &str, op: &str) -> Result<()> {
     let exe = env::current_exe()?;
-    doroshell_setup::cli::migration_display(
+    doroshell_setup::cli::migration_registration(
         home,
         exe.parent().ok_or("Missing migration binary directory")?,
+        scope,
         op,
     )
+}
+fn registrations(
+    home: &Path,
+    files: &Map<String, Value>,
+    undo: bool,
+) -> Result<Vec<(&'static str, bool)>> {
+    let mut scopes = Vec::new();
+    if files.contains_key(DESKTOP_ROUTE) {
+        scopes.push(("display-restore", registered(home, "display-restore")?));
+    }
+    for &(name, scope) in MIGRATION_COMMANDS {
+        let owned = registered(home, scope)?;
+        if files.contains_key(name) {
+            if owned {
+                return Err(format!("Two installation receipts claim {name}").into());
+            }
+            continue;
+        }
+        if !owned {
+            if undo {
+                continue;
+            }
+            // A personal command, including a dangling symlink, stays outside our inventory.
+            let command = path(home, ".local/bin")?.join(Path::new(name).file_name().unwrap());
+            match fs::symlink_metadata(command) {
+                Ok(_) => {
+                    println!("Preserving existing command: {name}");
+                    continue;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.into()),
+            }
+        }
+        scopes.push((scope, owned));
+    }
+    Ok(scopes)
+}
+fn release_commands(home: &Path) -> Result<()> {
+    let mut owned = Vec::new();
+    for &(_, scope) in MIGRATION_COMMANDS {
+        if registered(home, scope)? {
+            registration(home, scope, "recover")?;
+            registration(home, scope, "check-undo")?;
+            owned.push(scope);
+        }
+    }
+    for scope in owned {
+        registration(home, scope, "undo")?;
+    }
+    Ok(())
 }
 fn wm_action(home: &Path, action: &str, workspace: bool) -> Result<()> {
     let mut cmd = Command::new(exe("doroshell-setup")?);
@@ -419,11 +450,11 @@ fn pending(home: &Path, mut j: Value) -> Result<()> {
             workspace.is_some(),
         )?;
     }
-    if files.contains_key(DESKTOP_ROUTE) {
-        if path(home, DISPLAY_RECEIPT)?.try_exists()? {
-            display(home, "recover")?;
+    for (scope, owned) in registrations(home, files, undo)? {
+        if owned {
+            registration(home, scope, "recover")?;
         }
-        display(home, if undo { "undo" } else { "apply" })?;
+        registration(home, scope, if undo { "undo" } else { "apply" })?;
     }
     for (k, e) in files {
         if check(k, e)? != e["to"] {
@@ -633,15 +664,15 @@ fn plan(home: &Path, action: &str, prior: Value) -> Result<()> {
     if owns_wm && (!undo || path(home, WM)?.try_exists()?) {
         wm_action(home, "--plan", workspace.is_some())?;
     }
-    let display_owned = files.contains_key(DESKTOP_ROUTE);
-    if display_owned {
-        display(home, if undo { "check-undo" } else { "plan" })?;
+    let scopes = registrations(home, &files, undo)?;
+    for &(scope, _) in &scopes {
+        registration(home, scope, if undo { "check-undo" } else { "plan" })?;
     }
     if action == "plan" {
         return Ok(());
     }
     if !undo
-        && (!display_owned || path(home, DISPLAY_RECEIPT)?.try_exists()?)
+        && scopes.iter().all(|(_, owned)| *owned)
         && (!owns_wm || path(home, WM)?.try_exists()?)
         && prior["wm"].as_bool().unwrap_or(false) == owns_wm
         && previous_workspace == workspace.as_deref()
@@ -653,8 +684,8 @@ fn plan(home: &Path, action: &str, prior: Value) -> Result<()> {
                     .all(|(key, v)| old.get(key).is_some_and(|e| e["to"] == v["to"]))
         })
     {
-        if display_owned {
-            display(home, "apply")?;
+        for (scope, _) in scopes {
+            registration(home, scope, "apply")?;
         }
         return Ok(());
     }
@@ -669,6 +700,13 @@ fn plan(home: &Path, action: &str, prior: Value) -> Result<()> {
     pending(home, j)
 }
 fn run() -> Result<()> {
+    if env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsStr::new("--capabilities")])
+    {
+        println!("maintenance-commands-v1");
+        return Ok(());
+    }
     let mut args = env::args_os().skip(1);
     let mut home = env::var_os("HOME").map(PathBuf::from);
     let mut action = None;
@@ -682,7 +720,10 @@ fn run() -> Result<()> {
             }
             Some(s) if s.starts_with("--home=") => home = Some(PathBuf::from(&s[7..])),
             Some("--home") => home = Some(args.next().ok_or("Missing --home PATH")?.into()),
-            Some(s @ ("--plan" | "--apply" | "--undo" | "--recover" | "--refresh")) => {
+            Some(
+                s @ ("--plan" | "--apply" | "--undo" | "--recover" | "--refresh"
+                | "--release-commands"),
+            ) => {
                 if action.replace(s[2..].to_owned()).is_some() {
                     return Err("Choose one action".into());
                 }
@@ -713,6 +754,7 @@ fn run() -> Result<()> {
             "input-settings",
             "native-panel",
             "single-desktop",
+            "maintenance",
         ] {
             locks.push(Lock::acquire(&path(
                 &home,
@@ -726,6 +768,9 @@ fn run() -> Result<()> {
             )?)?);
         }
     }
+    if action == "release-commands" {
+        return release_commands(&home);
+    }
     let prior = load(&home)?.unwrap_or(Value::Null);
     if action == "refresh" && prior["phase"] != "installed" {
         return Err("RC2 migration is no longer selected".into());
@@ -737,10 +782,13 @@ fn run() -> Result<()> {
         pending(&home, prior)
     } else if action != "recover" {
         plan(&home, action, prior)
-    } else if prior["files"].get(DESKTOP_ROUTE).is_some()
-        && path(&home, DISPLAY_RECEIPT)?.try_exists()?
-    {
-        display(&home, "recover")
+    } else if prior["phase"] == "installed" {
+        for (scope, owned) in registrations(&home, prior["files"].as_object().unwrap(), true)? {
+            if owned {
+                registration(&home, scope, "recover")?;
+            }
+        }
+        Ok(())
     } else {
         Ok(())
     }
