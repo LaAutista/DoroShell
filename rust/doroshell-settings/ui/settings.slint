@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Settings hub: tabs of links to the DoroShell tools, plus the theme and cursor pages.
-import { Button, CheckBox, ComboBox, LineEdit, ListView, TextEdit } from "std-widgets.slint";
+// DoroShell Settings: a Windows 7 style control panel drawn in the active DoroShell theme.
+import { ListView, ScrollView } from "std-widgets.slint";
 
 export struct Entry {
     id: int,
@@ -14,311 +14,1094 @@ export struct FileItem {
     folder: bool,
 }
 
+export struct Category {
+    title: string,
+    description: string,
+    icon: image,
+}
+
+// The colours of one theme preset, for its tile and the preview.
+export struct Swatch {
+    label: string,
+    base: color,
+    window: color,
+    ink: color,
+    muted: color,
+    accent: color,
+    selection: color,
+    side: color,
+    edge: color,
+}
+
+export global Theme {
+    in property <color> base: #fff5fb;
+    in property <color> window: #f4dce9;
+    in property <color> ink: #351329;
+    in property <color> muted: #715064;
+    in property <color> accent: #934369;
+    in property <color> selection: #edafd2;
+    in property <color> side: #773353;
+    in property <color> edge: #b9799e;
+    // Text drawn on the selection colour and on the side pane.
+    in property <color> on-selection: #351329;
+    in property <color> on-side: #fff5fb;
+}
+
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> primary;
+    in property <bool> active;
+    callback clicked();
+
+    min-width: max(label.preferred-width + 24px, 86px);
+    height: 30px;
+    horizontal-stretch: 0;
+    border-radius: 4px;
+    border-width: scope.has-focus || active ? 2px : 1px;
+    border-color: active ? Theme.accent : Theme.edge;
+    background: primary || active
+        ? @linear-gradient(180deg, Theme.selection.brighter(25%) 0%, Theme.selection 50%, Theme.selection.darker(25%) 100%)
+        : area.has-hover ? @linear-gradient(180deg, Theme.window.brighter(15%) 0%, Theme.window 100%)
+        : @linear-gradient(180deg, Theme.window 0%, Theme.base 100%);
+    opacity: enabled ? 1 : 0.5;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => {
+        if (enabled) {
+            clicked();
+        }
+    }
+    label := Text {
+        text: root.text;
+        color: primary || active ? Theme.on-selection : Theme.ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        area := TouchArea {
+            enabled: root.enabled;
+            clicked => {
+                scope.focus();
+                root.clicked();
+            }
+        }
+    }
+}
+
+// A blue-text style link of Windows 7, in the theme's accent colour.
+component Link inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <string> note;
+    callback clicked();
+
+    height: max(22px, label.preferred-height + 4px);
+    min-width: label.preferred-width;
+    horizontal-stretch: 0;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-enabled: enabled;
+    accessible-action-default => {
+        if (enabled) {
+            clicked();
+        }
+    }
+    label := Text {
+        x: 0;
+        text: root.enabled ? root.text : root.text + "  (" + root.note + ")";
+        color: root.enabled ? (area.has-hover ? Theme.accent.brighter(30%) : Theme.accent) : Theme.muted;
+        vertical-alignment: center;
+    }
+
+    if area.has-hover || scope.has-focus: Rectangle {
+        x: 0;
+        y: parent.height - 3px;
+        width: label.preferred-width;
+        height: 1px;
+        background: Theme.accent;
+    }
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        area := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: root.enabled ? pointer : default;
+            clicked => {
+                root.clicked();
+            }
+        }
+    }
+}
+
+component Check inherits Rectangle {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in-out property <bool> checked;
+    callback toggled();
+
+    min-width: 28px + label.preferred-width;
+    height: 26px;
+    horizontal-stretch: 0;
+    opacity: enabled ? 1 : 0.5;
+    accessible-role: checkbox;
+    accessible-label: text;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    accessible-action-default => {
+        if (enabled) {
+            checked = !checked;
+            toggled();
+        }
+    }
+    Rectangle {
+        x: 1px;
+        y: (parent.height - 18px) / 2;
+        width: 18px;
+        height: 18px;
+        border-radius: 3px;
+        border-width: scope.has-focus ? 2px : 1px;
+        border-color: Theme.edge;
+        background: checked ? Theme.selection : Theme.base;
+        if checked: Text {
+            text: "✓";
+            color: Theme.on-selection;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    label := Text {
+        x: 28px;
+        text: root.text;
+        color: Theme.ink;
+        vertical-alignment: center;
+    }
+
+    scope := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == " ") {
+                checked = !checked;
+                toggled();
+                return accept;
+            }
+            reject
+        }
+        TouchArea {
+            enabled: root.enabled;
+            clicked => {
+                scope.focus();
+                checked = !checked;
+                toggled();
+            }
+        }
+    }
+}
+
+// A titled box with the glassy header strip of the Personalization window.
+component Group inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: Theme.edge;
+    background: Theme.base;
+    clip: true;
+    VerticalLayout {
+        Rectangle {
+            height: 30px;
+            background: @linear-gradient(180deg, Theme.selection.brighter(15%) 0%, Theme.selection.darker(20%) 55%, Theme.side 100%);
+            Text {
+                x: 12px;
+                text: root.title;
+                color: Theme.on-side;
+                font-size: 15px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+
+        VerticalLayout {
+            padding: 12px;
+            spacing: 8px;
+            if root.subtitle != "": Text {
+                text: root.subtitle;
+                color: Theme.muted;
+                wrap: word-wrap;
+            }
+            @children
+        }
+    }
+}
+
+// A miniature window and taskbar in a preset's colours.
+component Mini inherits Rectangle {
+    in property <Swatch> s;
+    in property <bool> controls;
+    in property <length> title-height: 22px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: s.edge;
+    background: s.side;
+    clip: true;
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: root.title-height;
+        background: @linear-gradient(180deg, s.selection.brighter(22%) 0%, s.selection 50%, s.selection.darker(22%) 100%);
+        if controls: Text {
+            x: 10px;
+            width: parent.width - 3 * (root.title-height + 2px) - 18px;
+            text: "Window Title";
+            color: s.ink;
+            font-size: root.title-height * 0.42;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        for glyph[i] in ["—", "□", "✕"]: Rectangle {
+            x: parent.width - (3 - i) * (root.title-height + 2px) - 4px;
+            y: 3px;
+            width: root.title-height;
+            height: root.title-height - 6px;
+            border-radius: 2px;
+            border-width: 1px;
+            border-color: s.edge;
+            background: i == 2 ? s.accent : s.selection.darker(10%);
+            Text {
+                text: glyph;
+                color: s.ink;
+                font-size: root.title-height * 0.45;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    Rectangle {
+        x: 4px;
+        y: root.title-height;
+        width: parent.width - 8px;
+        height: parent.height - root.title-height - (controls ? 34px : 4px);
+        background: s.window;
+        if controls: VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+            alignment: start;
+            HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    width: 90px;
+                    height: 28px;
+                    border-radius: 3px;
+                    border-width: 1px;
+                    border-color: s.edge;
+                    background: @linear-gradient(180deg, s.window.brighter(15%) 0%, s.base 100%);
+                    Text {
+                        text: "Button";
+                        color: s.ink;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            for label[i] in ["Checkbox", "Radio Button"]: HorizontalLayout {
+                height: 18px;
+                spacing: 8px;
+                alignment: start;
+                Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    border-radius: i == 0 ? 2px : 8px;
+                    border-width: 1px;
+                    border-color: s.edge;
+                    background: i == 0 ? s.selection : s.base;
+                    if i == 0: Text {
+                        text: "✓";
+                        color: s.ink;
+                        font-size: 11px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    if i == 1: Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: s.accent;
+                    }
+                }
+                Text {
+                    text: label;
+                    color: s.ink;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    if controls: Rectangle {
+        x: 0;
+        y: parent.height - 30px;
+        width: parent.width;
+        height: 30px;
+        background: @linear-gradient(180deg, s.window 0%, s.selection.darker(20%) 48%, s.window 52%, s.window 100%);
+        border-width: 1px;
+        border-color: s.edge;
+        Rectangle {
+            x: 6px;
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: @radial-gradient(circle, s.accent.brighter(40%) 0%, s.selection 100%);
+        }
+        Text {
+            x: parent.width - self.preferred-width - 10px;
+            text: "9:24 PM";
+            color: s.ink;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component CategoryRow inherits Rectangle {
+    in property <Category> category;
+    in property <bool> selected;
+    in property <bool> compact;
+    callback clicked();
+    height: compact ? 40px : max(58px, column.preferred-height + 12px);
+    border-radius: 4px;
+    border-width: selected || scope.has-focus ? 1px : 0px;
+    border-color: Theme.edge;
+    background: selected ? @linear-gradient(180deg, Theme.selection.brighter(20%) 0%, Theme.selection 55%, Theme.selection.darker(15%) 100%)
+        : area.has-hover ? Theme.selection.with-alpha(35%) : transparent;
+    accessible-role: tab;
+    accessible-label: category.title;
+    accessible-description: category.description;
+    accessible-action-default => {
+        clicked();
+    }
+    HorizontalLayout {
+        padding: 6px;
+        padding-left: 8px;
+        spacing: 10px;
+        Image {
+            width: compact ? 24px : 36px;
+            height: compact ? 24px : 36px;
+            source: category.icon;
+            image-fit: contain;
+        }
+        column := VerticalLayout {
+            alignment: center;
+            spacing: 1px;
+            Text {
+                text: category.title;
+                font-size: compact ? 14px : 16px;
+                color: selected ? Theme.on-selection : Theme.on-side;
+                wrap: word-wrap;
+            }
+            if !compact && category.description != "": Text {
+                text: category.description;
+                font-size: 11.5px;
+                color: selected ? Theme.on-selection : Theme.on-side.transparentize(25%);
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    scope := FocusScope {
+        key-pressed(event) => {
+            if (event.text == " " || event.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                scope.focus();
+                root.clicked();
+            }
+        }
+    }
+}
+
 component Links inherits VerticalLayout {
     in property <[Entry]> entries;
     in property <bool> busy;
     callback activate(id: int);
     alignment: start;
-    spacing: 6px;
-    for entry in entries: HorizontalLayout {
-        spacing: 8px;
-        Button {
-            text: entry.label;
-            enabled: entry.enabled && !busy;
-            clicked => {
-                activate(entry.id);
-            }
-        }
-        // Slint has no tooltips: the reason a button is disabled is written beside it.
-        if !entry.enabled: Text {
-            horizontal-stretch: 0;
-            vertical-alignment: center;
-            text: entry.note;
-            color: #795369;
+    spacing: 4px;
+    for entry in entries: Link {
+        text: entry.label;
+        enabled: entry.enabled && !busy;
+        note: entry.note;
+        clicked => {
+            activate(entry.id);
         }
     }
 }
 
-component Sheet inherits Rectangle {
-    border-radius: 9px;
-    border-width: 1px;
-    border-color: #b75d91;
-    background: #fff9fd;
+component Heading inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> subtitle;
+    spacing: 2px;
+    HorizontalLayout {
+        spacing: 14px;
+        Image {
+            width: 56px;
+            height: 56px;
+            source: icon;
+            image-fit: contain;
+        }
+        VerticalLayout {
+            alignment: center;
+            Text {
+                text: title;
+                font-size: 24px;
+                color: Theme.ink;
+            }
+            Text {
+                text: subtitle;
+                color: Theme.muted;
+                wrap: word-wrap;
+            }
+        }
+    }
 }
 
 export component Hub inherits Window {
+    in property <[Category]> categories;
     in property <[[Entry]]> pages;
-    in property <[string]> presets;
+    in property <[Swatch]> swatches;
     in property <[string]> sources;
+    in property <[Entry]> results;
     in property <bool> busy;
     in property <bool> theme-available;
     in property <bool> cursor-available;
+    in property <bool> display-available;
     in property <string> theme-status;
     in property <string> cursor-status;
     in property <string> chooser-dir;
     in property <[FileItem]> chooser-items;
-    in-out property <int> tab;
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    // What is in effect now; the controls edit the pending copies until Apply.
+    in property <int> current-preset;
+    in property <int> current-scale: 100;
+    in property <bool> current-dark-apps: true;
+    in-out property <int> page;
     in-out property <int> preset;
+    in-out property <int> scale: 100;
+    in-out property <bool> dark-apps: true;
     in-out property <int> source;
     in-out property <string> cursor-file;
     in-out property <bool> pink;
     in-out property <string> error;
     in-out property <bool> choosing;
+    in-out property <string> search;
     callback activate(id: int);
+    callback navigate(index: int);
+    callback back();
+    callback forward();
+    callback searched(text: string);
     callback theme(operation: string);
+    callback apply();
+    callback ok();
     callback cursor(operation: string);
-    callback tab-changed(index: int);
     callback browse();
     callback pick(index: int);
     callback close-hub();
 
+    property <bool> pending: preset != current-preset || scale != current-scale || dark-apps != current-dark-apps;
+    property <[int]> scales: [100, 125, 150, 175, 200];
+
     in property <image> window-icon;
     title: "DoroShell Settings";
     icon: window-icon;
-    preferred-width: 570px;
-    preferred-height: 380px;
-    min-width: 480px;
-    min-height: 320px;
+    preferred-width: 1120px;
+    preferred-height: 760px;
+    min-width: 760px;
+    min-height: 520px;
     default-font-size: 13px;
+    background: Theme.base;
 
+    // Kept for callers that switch pages by number (the former tabs).
     public function select(index: int) {
-        if (index != tab) {
-            tab = index;
-            tab-changed(index);
-        }
-    }
-
-    Rectangle {
-        background: @linear-gradient(140deg, #f8b9df 0%, #993d71 12%, #e19dc5 28%, #86345e 46%, #b54e83 49%, #713452 68%, #b85187 86%, #f6b2d5 100%);
+        navigate(index);
     }
 
     VerticalLayout {
-        padding: 10px;
-        spacing: 0px;
+        // Address bar: back, forward, breadcrumb and search.
+        Rectangle {
+            height: 50px;
+            background: @linear-gradient(180deg, Theme.side.brighter(30%) 0%, Theme.side 100%);
+            HorizontalLayout {
+                padding: 9px;
+                padding-left: 12px;
+                spacing: 8px;
+                for arrow[i] in ["←", "→"]: Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 16px;
+                    border-width: 1px;
+                    border-color: Theme.edge;
+                    property <bool> live: i == 0 ? can-back : can-forward;
+                    background: live ? @radial-gradient(circle, Theme.selection.brighter(30%) 0%, Theme.selection.darker(20%) 100%) : Theme.window;
+                    opacity: live ? 1 : 0.45;
+                    accessible-role: button;
+                    accessible-label: i == 0 ? "Back" : "Forward";
+                    Text {
+                        text: arrow;
+                        font-size: 18px;
+                        font-weight: 700;
+                        color: Theme.on-selection;
+                    }
+                    TouchArea {
+                        enabled: live;
+                        clicked => {
+                            if (i == 0) {
+                                back();
+                            } else {
+                                forward();
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    border-radius: 3px;
+                    border-width: 1px;
+                    border-color: Theme.edge;
+                    background: Theme.base;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        spacing: 6px;
+                        alignment: start;
+                        Link {
+                            text: "Control Panel";
+                            clicked => {
+                                navigate(0);
+                            }
+                        }
+                        Text {
+                            text: "›";
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                        }
+                        Link {
+                            text: "DoroShell";
+                            clicked => {
+                                navigate(0);
+                            }
+                        }
+                        if page != 0: Text {
+                            text: "›";
+                            color: Theme.muted;
+                            vertical-alignment: center;
+                        }
+                        if page != 0: Text {
+                            text: page < 0 ? "Search results" : categories[page].title;
+                            color: Theme.ink;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                Rectangle {
+                    width: 260px;
+                    border-radius: 3px;
+                    border-width: query.has-focus ? 2px : 1px;
+                    border-color: Theme.edge;
+                    background: Theme.base;
+                    clip: true;
+                    query := TextInput {
+                        x: 10px;
+                        width: parent.width - 34px;
+                        text <=> root.search;
+                        color: Theme.ink;
+                        single-line: true;
+                        vertical-alignment: center;
+                        accessible-label: "Search DoroShell Settings";
+                        edited => {
+                            searched(self.text);
+                        }
+                    }
+                    if root.search == "": Text {
+                        x: 10px;
+                        text: "Search DoroShell Settings";
+                        color: Theme.muted;
+                        font-italic: true;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        x: parent.width - 24px;
+                        text: "⌕";
+                        font-size: 18px;
+                        color: Theme.muted;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
 
         HorizontalLayout {
-            alignment: start;
-            padding-left: 8px;
-            spacing: 2px;
-            for label[index] in ["Start", "Desktop", "Mouse & Touchpad", "Applications", "Appearance", "Cursor"]: Rectangle {
-                height: 30px;
-                border-top-left-radius: 6px;
-                border-top-right-radius: 6px;
-                border-width: key.has-focus ? 2px : 1px;
-                border-color: key.has-focus ? #ad5086 : #d9acc7;
-                background: index == tab ? #fff9fd : area.has-hover ? #f5d1e6 : #edafd2;
-                accessible-role: AccessibleRole.tab;
-                accessible-label: label;
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    Text {
-                        vertical-alignment: center;
-                        text: label;
-                        color: #351329;
-                    }
-                }
-                key := FocusScope {
-                    enabled: !busy;
-                    key-pressed(event) => {
-                        if (event.text == Key.Return || event.text == " ") {
-                            select(index);
-                            return accept;
+            vertical-stretch: 1;
+            // Category pane.
+            Rectangle {
+                width: 300px;
+                background: @linear-gradient(180deg, Theme.side 0%, Theme.side.mix(Theme.base, 60%) 100%);
+                border-width: 1px;
+                border-color: Theme.edge.transparentize(50%);
+                ScrollView {
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 4px;
+                        alignment: start;
+                        for category[index] in categories: CategoryRow {
+                            category: category;
+                            selected: page == index;
+                            compact: index == 0;
+                            clicked => {
+                                navigate(index);
+                            }
                         }
-                        reject
                     }
                 }
-                area := TouchArea {
+            }
+
+            // Page.
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.window;
+                ScrollView {
+                    VerticalLayout {
+                        padding: 22px;
+                        spacing: 14px;
+                        alignment: start;
+
+                        if page == 0: VerticalLayout {
+                            spacing: 18px;
+                            Heading {
+                                icon: categories[0].icon;
+                                title: "Adjust your DoroShell settings";
+                                subtitle: "Choose a category to change how your desktop looks and works.";
+                            }
+                            for row in floor(categories.length / 2): HorizontalLayout {
+                                spacing: 18px;
+                                for column in 2: Rectangle {
+                                    property <int> index: 1 + row * 2 + column;
+                                    visible: index < categories.length;
+                                    horizontal-stretch: 1;
+                                    min-height: 84px;
+                                    border-radius: 6px;
+                                    background: card.has-hover ? Theme.selection.with-alpha(25%) : transparent;
+                                    HorizontalLayout {
+                                        padding: 8px;
+                                        spacing: 12px;
+                                        Image {
+                                            width: 56px;
+                                            height: 56px;
+                                            source: categories[index].icon;
+                                            image-fit: contain;
+                                        }
+                                        VerticalLayout {
+                                            alignment: start;
+                                            spacing: 3px;
+                                            Link {
+                                                text: categories[index].title;
+                                                clicked => {
+                                                    navigate(index);
+                                                }
+                                            }
+                                            Text {
+                                                text: categories[index].description;
+                                                color: Theme.muted;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+                                    card := TouchArea {
+                                        clicked => {
+                                            navigate(index);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if page > 0: Heading {
+                            icon: categories[page].icon;
+                            title: categories[page].title;
+                            subtitle: categories[page].description;
+                        }
+
+                        // Appearance and Personalization.
+                        if page == 1: VerticalLayout {
+                            spacing: 14px;
+                            Group {
+                                title: "Theme";
+                                subtitle: theme-available ? "Change the overall look of DoroShell." : "The native DoroShell theme component is unavailable.";
+                                HorizontalLayout {
+                                    spacing: 12px;
+                                    alignment: start;
+                                    for swatch[index] in swatches: Rectangle {
+                                        width: 150px;
+                                        height: 128px;
+                                        border-radius: 6px;
+                                        border-width: index == preset ? 3px : tile.has-hover ? 1px : 0px;
+                                        border-color: index == preset ? Theme.accent : Theme.edge;
+                                        background: index == preset ? Theme.selection.with-alpha(30%) : transparent;
+                                        accessible-role: radio-button;
+                                        accessible-label: swatch.label;
+                                        accessible-checked: index == preset;
+                                        VerticalLayout {
+                                            padding: 8px;
+                                            spacing: 6px;
+                                            Mini {
+                                                height: 70px;
+                                                s: swatch;
+                                                title-height: 18px;
+                                            }
+                                            Text {
+                                                text: swatch.label;
+                                                color: Theme.ink;
+                                                horizontal-alignment: center;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                        tile := TouchArea {
+                                            enabled: theme-available && !busy;
+                                            clicked => {
+                                                preset = index;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 14px;
+                                Group {
+                                    title: "Preview";
+                                    Mini {
+                                        height: 190px;
+                                        s: swatches[max(preset, 0)];
+                                        controls: true;
+                                        title-height: 24px * scale / 100;
+                                    }
+                                }
+                                Group {
+                                    title: "Scaling and Layout";
+                                    subtitle: display-available ? "Change the size of text, windows, title bars and other items." : "The native display component is unavailable.";
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+                                        for percent in scales: Btn {
+                                            text: percent == 100 ? "100% (Default)" : percent + "%";
+                                            active: percent == scale;
+                                            enabled: display-available && !busy;
+                                            clicked => {
+                                                scale = percent;
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        text: "Aa";
+                                        font-size: 18px * scale / 100;
+                                        color: Theme.ink;
+                                    }
+                                    Text {
+                                        text: "The taskbar, desktop and folder windows take a new size at the next sign-in.";
+                                        color: Theme.muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 14px;
+                                Group {
+                                    title: "System Appearance";
+                                    subtitle: "Choose the application colours for Qt, KDE, GTK, Electron and Flatpak programs.";
+                                    Check {
+                                        text: "Use dark theme for all applications";
+                                        checked <=> root.dark-apps;
+                                        enabled: theme-available && !busy;
+                                    }
+                                    Text {
+                                        text: "Heretic always uses dark applications.";
+                                        color: Theme.muted;
+                                    }
+                                }
+                                Group {
+                                    title: "Related Settings";
+                                    Links {
+                                        entries: pages[1];
+                                        busy: busy;
+                                        activate(id) => {
+                                            root.activate(id);
+                                        }
+                                    }
+                                    Link {
+                                        text: "Restore the desktop's previous theme";
+                                        enabled: theme-available && !busy;
+                                        clicked => {
+                                            theme("--restore");
+                                        }
+                                    }
+                                }
+                            }
+
+                            if theme-status != "": Text {
+                                text: theme-status;
+                                color: Theme.muted;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        // Display.
+                        if page == 2: VerticalLayout {
+                            spacing: 14px;
+                            Group {
+                                title: "Scaling and Layout";
+                                subtitle: "Make text, windows and title bars larger on big or distant screens.";
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+                                    for percent in scales: Btn {
+                                        text: percent == 100 ? "100% (Default)" : percent + "%";
+                                        active: percent == scale;
+                                        enabled: display-available && !busy;
+                                        clicked => {
+                                            scale = percent;
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: "The taskbar, desktop and folder windows take a new size at the next sign-in.";
+                                    color: Theme.muted;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            Group {
+                                title: "Monitors";
+                                subtitle: "Refresh rate, NVIDIA VSync and screen layout.";
+                                Links {
+                                    entries: pages[2];
+                                    busy: busy;
+                                    activate(id) => {
+                                        root.activate(id);
+                                    }
+                                }
+                            }
+                        }
+
+                        // Pages that are lists of tools.
+                        if page >= 3 && page != 6: Group {
+                            title: categories[page].title;
+                            Links {
+                                entries: pages[page];
+                                busy: busy;
+                                activate(id) => {
+                                    root.activate(id);
+                                }
+                            }
+                        }
+
+                        // Cursor.
+                        if page == 6: Group {
+                            title: "Loading cursor";
+                            subtitle: cursor-available ? "The animation shown while programs start." : "The native cursor component is unavailable.";
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Text {
+                                    vertical-alignment: center;
+                                    text: "Loading animation";
+                                    color: Theme.ink;
+                                }
+                                for label[index] in sources: Btn {
+                                    text: label;
+                                    active: index == root.source;
+                                    enabled: cursor-available && !busy;
+                                    clicked => {
+                                        root.source = index;
+                                    }
+                                }
+                            }
+                            if source == 2: HorizontalLayout {
+                                spacing: 6px;
+                                Rectangle {
+                                    height: 30px;
+                                    border-radius: 3px;
+                                    border-width: file.has-focus ? 2px : 1px;
+                                    border-color: Theme.edge;
+                                    background: Theme.base;
+                                    clip: true;
+                                    file := TextInput {
+                                        x: 8px;
+                                        width: parent.width - 16px;
+                                        text <=> root.cursor-file;
+                                        color: Theme.ink;
+                                        single-line: true;
+                                        vertical-alignment: center;
+                                        enabled: cursor-available && !busy;
+                                        accessible-label: "Custom cursor animation";
+                                    }
+                                }
+                                Btn {
+                                    text: "Browse…";
+                                    enabled: cursor-available && !busy;
+                                    clicked => {
+                                        browse();
+                                    }
+                                }
+                            }
+                            Check {
+                                text: "Use a pink normal pointer";
+                                checked <=> root.pink;
+                                enabled: cursor-available && !busy;
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                Btn {
+                                    text: "Preview";
+                                    enabled: cursor-available && !busy;
+                                    clicked => {
+                                        cursor("--plan");
+                                    }
+                                }
+                                Btn {
+                                    text: "Apply cursor";
+                                    primary: true;
+                                    enabled: cursor-available && !busy;
+                                    clicked => {
+                                        cursor("--apply");
+                                    }
+                                }
+                                Btn {
+                                    text: "Restore previous cursor";
+                                    enabled: cursor-available && !busy;
+                                    clicked => {
+                                        cursor("--rollback");
+                                    }
+                                }
+                            }
+                            if cursor-status != "": Text {
+                                text: cursor-status;
+                                color: Theme.muted;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        if page < 0: Group {
+                            title: "Search results";
+                            if results.length == 0: Text {
+                                text: "No settings match “" + root.search + "”.";
+                                color: Theme.muted;
+                            }
+                            Links {
+                                entries: results;
+                                busy: busy;
+                                activate(id) => {
+                                    root.activate(id);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // OK, Cancel and Apply act on the theme, scale and application appearance chosen above.
+        Rectangle {
+            height: 54px;
+            background: Theme.side.mix(Theme.base, 50%);
+            border-width: 1px;
+            border-color: Theme.edge.transparentize(50%);
+            HorizontalLayout {
+                padding: 12px;
+                spacing: 10px;
+                alignment: end;
+                if busy: Text {
+                    text: "Working…";
+                    color: Theme.on-side;
+                    vertical-alignment: center;
+                }
+                Btn {
+                    text: "OK";
+                    primary: true;
                     enabled: !busy;
                     clicked => {
-                        key.focus();
-                        select(index);
+                        ok();
                     }
                 }
-            }
-        }
-
-        Rectangle {
-            vertical-stretch: 1;
-            border-radius: 9px;
-            border-width: 1px;
-            border-color: #d9acc7;
-            background: @linear-gradient(145deg, #fff9fd 0%, #fbeaf5 44%, #fff5fc 47%, #f8d9ed 76%, #fff5fb 100%);
-            VerticalLayout {
-                padding: 12px;
-                if tab < 4: Links {
-                    entries: pages[tab];
-                    busy: busy;
-                    activate(id) => {
-                        root.activate(id);
+                Btn {
+                    text: "Cancel";
+                    enabled: !busy;
+                    clicked => {
+                        close-hub();
                     }
                 }
-                if tab == 4: VerticalLayout {
-                    spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            horizontal-stretch: 0;
-                            vertical-alignment: center;
-                            text: "DoroShell theme";
-                            color: #351329;
-                        }
-                        ComboBox {
-                            model: presets;
-                            current-index <=> root.preset;
-                            enabled: theme-available && !busy;
-                            accessible-label: "DoroShell theme";
-                        }
+                Btn {
+                    text: "Apply";
+                    enabled: pending && !busy;
+                    clicked => {
+                        apply();
                     }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        Button {
-                            text: "Preview";
-                            enabled: theme-available && !busy;
-                            clicked => {
-                                theme("--plan");
-                            }
-                        }
-                        Button {
-                            text: "Apply";
-                            enabled: theme-available && !busy;
-                            clicked => {
-                                theme("--apply");
-                            }
-                        }
-                        Button {
-                            text: "Restore previous theme";
-                            enabled: theme-available && !busy;
-                            clicked => {
-                                theme("--restore");
-                            }
-                        }
-                    }
-                    TextEdit {
-                        read-only: true;
-                        wrap: word-wrap;
-                        text: theme-status;
-                        accessible-label: "Theme status and result";
-                    }
-                    Links {
-                        vertical-stretch: 0;
-                        entries: pages[4];
-                        busy: busy;
-                        activate(id) => {
-                            root.activate(id);
-                        }
-                    }
-                }
-                if tab == 5: VerticalLayout {
-                    spacing: 6px;
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            horizontal-stretch: 0;
-                            vertical-alignment: center;
-                            text: "Loading animation";
-                            color: #351329;
-                        }
-                        ComboBox {
-                            model: sources;
-                            current-index <=> root.source;
-                            enabled: cursor-available && !busy;
-                            accessible-label: "Loading animation";
-                        }
-                    }
-                    if source == 2: HorizontalLayout {
-                        spacing: 6px;
-                        LineEdit {
-                            text <=> root.cursor-file;
-                            placeholder-text: "Animation file";
-                            enabled: cursor-available && !busy;
-                            accessible-label: "Custom cursor animation";
-                        }
-                        Button {
-                            horizontal-stretch: 0;
-                            text: "Browse…";
-                            enabled: cursor-available && !busy;
-                            clicked => {
-                                browse();
-                            }
-                        }
-                    }
-                    CheckBox {
-                        text: "Use a pink normal pointer";
-                        checked <=> root.pink;
-                        enabled: cursor-available && !busy;
-                    }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        Button {
-                            text: "Preview";
-                            enabled: cursor-available && !busy;
-                            clicked => {
-                                cursor("--plan");
-                            }
-                        }
-                        Button {
-                            text: "Apply";
-                            enabled: cursor-available && !busy;
-                            clicked => {
-                                cursor("--apply");
-                            }
-                        }
-                        Button {
-                            text: "Restore previous cursor";
-                            enabled: cursor-available && !busy;
-                            clicked => {
-                                cursor("--rollback");
-                            }
-                        }
-                    }
-                    TextEdit {
-                        read-only: true;
-                        wrap: word-wrap;
-                        text: cursor-status;
-                        accessible-label: "Cursor plan and result";
-                    }
-                }
-            }
-        }
-
-        HorizontalLayout {
-            vertical-stretch: 0;
-            alignment: end;
-            padding-top: 8px;
-            Button {
-                text: "Close";
-                clicked => {
-                    close-hub();
                 }
             }
         }
     }
 
     if choosing: Rectangle {
-        background: #35132980;
+        background: #00000080;
         TouchArea { }
-        Sheet {
-            width: parent.width - 40px;
-            height: parent.height - 40px;
+        Rectangle {
+            width: parent.width - 80px;
+            height: parent.height - 80px;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.edge;
+            background: Theme.window;
             VerticalLayout {
-                padding: 12px;
+                padding: 14px;
                 spacing: 8px;
                 Text {
                     text: "Choose animated cursor (*.png *.apng *.gif *.webp)";
-                    color: #351329;
+                    color: Theme.ink;
                     font-weight: 600;
                 }
                 Text {
                     text: chooser-dir;
-                    color: #795369;
+                    color: Theme.muted;
                     overflow: elide;
                 }
                 ListView {
                     for item[index] in chooser-items: Rectangle {
                         height: 26px;
                         border-radius: 4px;
-                        background: choice.has-hover ? #f5d1e6 : transparent;
+                        background: choice.has-hover ? Theme.selection.with-alpha(45%) : transparent;
                         accessible-role: list-item;
                         accessible-label: item.name;
                         Text {
@@ -327,7 +1110,7 @@ export component Hub inherits Window {
                             vertical-alignment: center;
                             text: item.folder ? item.name + "/" : item.name;
                             font-weight: item.folder ? 600 : 400;
-                            color: #351329;
+                            color: Theme.ink;
                             overflow: elide;
                         }
                         choice := TouchArea {
@@ -339,7 +1122,7 @@ export component Hub inherits Window {
                 }
                 HorizontalLayout {
                     alignment: end;
-                    Button {
+                    Btn {
                         text: "Cancel";
                         clicked => {
                             choosing = false;
@@ -351,24 +1134,28 @@ export component Hub inherits Window {
     }
 
     if error != "": Rectangle {
-        background: #35132980;
+        background: #00000080;
         TouchArea { }
-        Sheet {
-            width: min(parent.width - 40px, 420px);
+        Rectangle {
+            width: min(parent.width - 40px, 460px);
             height: message.preferred-height;
-            accessible-role: none;
+            border-radius: 8px;
+            border-width: 1px;
+            border-color: Theme.edge;
+            background: Theme.window;
             message := VerticalLayout {
-                padding: 14px;
+                padding: 16px;
                 spacing: 12px;
                 Text {
                     text: error;
                     wrap: word-wrap;
-                    color: #351329;
+                    color: Theme.ink;
                 }
                 HorizontalLayout {
                     alignment: end;
-                    Button {
+                    Btn {
                         text: "OK";
+                        primary: true;
                         clicked => {
                             error = "";
                         }

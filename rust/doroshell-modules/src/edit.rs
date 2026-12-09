@@ -62,7 +62,7 @@ fn field(text: &str, group: &str, key: &str) -> Result<IniField> {
 pub fn ini<'a>(text: &'a str, group: &str, key: &str) -> Result<Option<&'a str>> {
     Ok(field(text, group, key)?.value.map(|r| &text[r]))
 }
-fn set_ini(text: &str, group: &str, key: &str, value: Option<&str>) -> Result<String> {
+pub(crate) fn set_ini(text: &str, group: &str, key: &str, value: Option<&str>) -> Result<String> {
     let f = field(text, group, key)?;
     let mut out = text.to_owned();
     match (f.value, value) {

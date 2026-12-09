@@ -204,8 +204,8 @@ fn apply_switch_restore() {
     let themerc = format!("{home}/.local/share/themes/DoroShell/xfwm4/themerc");
     put(&ini, SETTINGS);
     chmod(&ini, 0o640);
-    assert_eq!(status(home).unwrap(), json!({"managed": false, "pending": false, "preset": "windows"}));
-    assert_eq!(status(home).unwrap().to_string(), r#"{"managed":false,"pending":false,"preset":"windows"}"#);
+    assert_eq!(status(home).unwrap(), json!({"apps": "dark", "managed": false, "pending": false, "preset": "windows"}));
+    assert_eq!(status(home).unwrap().to_string(), r#"{"apps":"dark","managed":false,"pending":false,"preset":"windows"}"#);
     let preview = change(home, "windows", true, false, &wm).unwrap();
     assert!(preview.contains(&".config/lxqt/lxqt.conf".to_string()) && preview.contains(&"Xfwm4 theme".to_string()));
     assert!(!exists(&manifest) && get(&ini) == SETTINGS && wm.theme().as_deref() == Some("Default"), "preview is read-only");
@@ -329,7 +329,7 @@ fn cxx_receipt_restores_and_migrates() {
             put(&manifest, receipt.to_string().as_bytes());
         }
         assert!(has(&get(&rc), "<name>DoroShell</name>") && exists(&openbox));
-        assert_eq!(status(home).unwrap(), json!({"managed": true, "pending": false, "preset": "polar"}));
+        assert_eq!(status(home).unwrap(), json!({"apps": "dark", "managed": true, "pending": false, "preset": "polar"}));
         if migrate {
             change(home, "spring", false, false, &wm).unwrap();
             assert!(get(&rc) == XML && !exists(&openbox), "Openbox edits undone when moving to Xfwm4");
@@ -397,4 +397,68 @@ fn rc2_image_is_recognised() {
     assert_eq!(image("[General]\nicon_theme = old\n[Other]\n"), "[General]\nicon_theme=breeze\n[Other]\n");
     assert_eq!(image("[General]\nx=1\n\n[Other]\n"), "[General]\nx=1\nicon_theme=breeze\n[Other]\n");
     assert_eq!(b64(b"ab"), "YWI=");
+}
+
+#[test]
+fn receipt_from_an_older_palette_still_switches() {
+    let (_tmp, home) = home();
+    let home = home.as_str();
+    let wm = Fake::new(Some("Default"));
+    change(home, "heretic", false, false, &wm).unwrap();
+    // An earlier release wrote a different Heretic colour and recorded it.
+    let manifest = format!("{home}/.local/state/doroshell/theme.json");
+    let mut receipt: Value = serde_json::from_slice(&get(&manifest)).unwrap();
+    for row in receipt["edits"].as_array_mut().unwrap().iter_mut().filter(|e| e["after"] == "#181818") {
+        row["after"] = json!("#222124");
+    }
+    put(&manifest, receipt.to_string().as_bytes());
+    let conf = format!("{home}/.config/lxqt/lxqt.conf");
+    let text = String::from_utf8(get(&conf)).unwrap().replace("=#181818", "=#222124");
+    put(&conf, text.as_bytes());
+    change(home, "polar", false, false, &wm).unwrap();
+    // Applications are dark by default: a light shell gets dark interiors.
+    assert!(has(&get(&conf), "base_color=#1b1e20"));
+    crate::appearance::choose(home, false).unwrap();
+    change(home, "polar", false, false, &wm).unwrap();
+    assert!(has(&get(&conf), "base_color=#f4fbff"));
+}
+
+struct FakeScheme(RefCell<Result<String, String>>);
+impl crate::appearance::Scheme for FakeScheme {
+    fn get(&self) -> Res<String> {
+        self.0.borrow().clone()
+    }
+    fn set(&self, value: &str) -> Res<()> {
+        *self.0.borrow_mut() = Ok(value.into());
+        Ok(())
+    }
+}
+
+#[test]
+fn dark_applications_round_trip() {
+    use crate::appearance::{sync, Scheme};
+    let (_tmp, home) = home();
+    let home = home.as_str();
+    let gtk3 = format!("{home}/.config/gtk-3.0/settings.ini");
+    let gtk4 = format!("{home}/.config/gtk-4.0/settings.ini");
+    let mine = b"[Settings]\ngtk-theme-name=Breeze\n# kept\n";
+    put(&gtk3, mine);
+    let scheme = FakeScheme(RefCell::new(Ok("default".into())));
+    sync(home, true, &scheme).unwrap();
+    assert!(has(&get(&gtk3), "gtk-theme-name=Breeze") && has(&get(&gtk3), "gtk-application-prefer-dark-theme=true"));
+    assert!(has(&get(&gtk4), "gtk-application-prefer-dark-theme=true"));
+    assert_eq!(scheme.get().unwrap(), "prefer-dark");
+    assert!(sync(home, true, &scheme).unwrap().is_empty(), "a second dark sync changes nothing");
+    sync(home, false, &scheme).unwrap();
+    assert!(get(&gtk3) == mine && !exists(&gtk4), "GTK files restored byte for byte");
+    assert_eq!(scheme.get().unwrap(), "default");
+    // A choice the user made while dark is theirs to keep.
+    sync(home, true, &scheme).unwrap();
+    scheme.set("prefer-light").unwrap();
+    sync(home, false, &scheme).unwrap();
+    assert_eq!(scheme.get().unwrap(), "prefer-light");
+    // No settings service: the GTK part still works and the reason is reported.
+    let absent = FakeScheme(RefCell::new(Err("gsettings is not available".into())));
+    let out = sync(home, true, &absent).unwrap();
+    assert!(out.iter().any(|line| line.contains("skipped")) && has(&get(&gtk3), "prefer-dark-theme=true"));
 }

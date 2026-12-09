@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 use crate::edits::{rc2_value, read_value, set_value};
-use crate::palette::{edits, Edit, PRESETS, WM_THEME};
+use crate::palette::{edits, edits_with, Edit, PRESETS, WM_THEME};
 use crate::{b64, unb64, Res};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,7 +40,7 @@ impl Xfconf {
     }
 }
 /// The configuration directory of the process that owns org.xfce.Xfconf on this session bus.
-fn daemon_config(name: &str) -> Option<PathBuf> {
+pub(crate) fn daemon_config(name: &str) -> Option<PathBuf> {
     let out = Command::new("gdbus")
         .args(["call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus"])
         .args(["--method", "org.freedesktop.DBus.GetConnectionUnixProcessID", name])
@@ -161,7 +161,7 @@ fn path(home: &str, rel: &str) -> Res<String> {
     Ok(next)
 }
 
-fn read(home: &str, rel: &str) -> Res<State> {
+pub(crate) fn read(home: &str, rel: &str) -> Res<State> {
     let name = path(home, rel)?;
     let mut f = match OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&name) {
         Ok(f) => f,
@@ -184,7 +184,7 @@ fn read(home: &str, rel: &str) -> Res<State> {
     Ok(State { bytes: Some(bytes), mode: st.mode() & 0o777 })
 }
 
-fn write(home: &str, rel: &str, from: &State, to: &State) -> Res<()> {
+pub(crate) fn write(home: &str, rel: &str, from: &State, to: &State) -> Res<()> {
     let name = path(home, rel)?;
     if read(home, rel)? != *from {
         return Err(format!("Concurrent theme edit: {name}"));
@@ -218,7 +218,7 @@ fn write(home: &str, rel: &str, from: &State, to: &State) -> Res<()> {
     Ok(())
 }
 
-fn lock(home: &str) -> Res<File> {
+pub(crate) fn lock(home: &str) -> Res<File> {
     let name = path(home, LOCK)?;
     fs::create_dir_all(name.rsplit_once('/').map_or("/", |p| p.0))
         .map_err(|_| "Cannot create the theme state directory.")?;
@@ -319,8 +319,8 @@ fn legacy_receipt(receipt: &Map<String, Value>) -> bool {
     receipt.get("backup").is_some_and(|b| b.get(".config/openbox/rc.xml").is_some())
 }
 
-fn plan(preset: &str, restore: bool, from: &States, previous: &State, wm_from: Option<&Option<String>>, scale: f32) -> Res<Plan> {
-    let wanted = edits(preset, false, scale)?;
+fn plan(preset: &str, restore: bool, from: &States, previous: &State, wm_from: Option<&Option<String>>, scale: f32, dark: bool) -> Res<Plan> {
+    let wanted = edits_with(preset, false, scale, dark)?;
     let names = paths(&wanted);
     let state = |name: &str| from.get(name).ok_or(INVENTORY);
     let mut backup = States::new();
@@ -338,9 +338,9 @@ fn plan(preset: &str, restore: bool, from: &States, previous: &State, wm_from: O
             return Err("Unsupported theme receipt version.".into());
         }
         let mut old = edits(&preset_from(&prior)?, legacy_receipt(&prior), 1.0)?;
-        // Stylesheets changed between releases: what an older release installed is what the receipt says it installed.
+        // Stylesheets and palettes changed between releases: what an older release installed is what the receipt says it installed.
         let recorded = prior.get("edits").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-        for (e, record) in old.iter_mut().zip(recorded).filter(|(e, _)| e.kind == "file") {
+        for (e, record) in old.iter_mut().zip(recorded).filter(|(e, _)| e.kind != "obtheme") {
             if let Some(after) = record.get("after").and_then(Value::as_str) {
                 e.desired = after.to_string();
             }
@@ -442,6 +442,7 @@ pub fn status(home: &str) -> Res<Value> {
         "managed": read(home, RECEIPT)?.bytes.is_some(),
         "pending": read(home, PENDING)?.bytes.is_some(),
         "preset": selected.unwrap_or_else(|| "windows".into()),
+        "apps": if crate::appearance::dark_apps(home) { "dark" } else { "light" },
     }))
 }
 
@@ -518,7 +519,7 @@ pub fn change(home: &str, preset: &str, preview: bool, restore: bool, wm: &dyn W
             history.insert("xfwm4".into(), json!({"before": before}));
         }
     }
-    let target = plan(preset, restore, &from, &original_manifest, wm_from.as_ref(), ui_scale(home))?;
+    let target = plan(preset, restore, &from, &original_manifest, wm_from.as_ref(), ui_scale(home), crate::appearance::dark_apps(home))?;
     // Dropping the receipt now would leave a running Xfwm4 on a theme that is about to be deleted, with nothing left to undo it.
     if let (true, true, Err(reason)) = (restore, target.wm_wanted, &wm_now) {
         if reason != NO_XFCONF {

@@ -434,3 +434,88 @@ fn installed_rc2_updater_changes_theme_and_rolls_back_with_real_binaries() {
     );
     assert!(!h.h.join("packages-changed").exists());
 }
+
+#[test]
+#[ignore = "requires a private mount namespace with a fixture /etc/os-release"]
+fn optional_package_failures_do_not_block_install_or_run_again_on_update_or_removal() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let distro = fs::read_to_string("/etc/os-release").unwrap();
+    assert!(distro
+        .lines()
+        .any(|line| line == "DOROSHELL_TEST_FIXTURE=yes"));
+    let h = Harness::new();
+    script(
+        h.tools.join("pacman"),
+        r#"#!/bin/sh
+case "$1" in
+    -T) exit 0 ;;
+    -Q) test -f "$HOME/installed-$2" ;;
+    -Si) test "$2" != stremio ;;
+    *) exit 87 ;;
+esac
+"#,
+    );
+    script(
+        h.tools.join("pacman-conf"),
+        "#!/bin/sh\nprintf '%s\\n' core extra multilib\n",
+    );
+    script(
+        h.tools.join("sudo"),
+        r#"#!/bin/sh
+echo "$*" >> "$HOME/optional-pacman"
+[ "$1 $2 $3" = "pacman -Syu --needed" ] || exit 80
+shift 3
+for pkg; do [ "$pkg" != discord ] || exit 1; done
+for pkg; do touch "$HOME/installed-$pkg"; done
+"#,
+    );
+    script(
+        h.tools.join("flatpak"),
+        r#"#!/bin/sh
+echo "$*" >> "$HOME/optional-flatpak"
+case "$1" in info) exit 1;; remote-add|install) exit 0;; *) exit 86;; esac
+"#,
+    );
+    let mut tty = h.program(&h.h, Path::new("/usr/bin/script"));
+    let mut child = tty
+        .env("MAINT", BIN)
+        .args([
+            "-q",
+            "-e",
+            "-c",
+            "exec \"$MAINT\" bootstrap --apply",
+            "/dev/null",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"y\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{text} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        text.contains("Install Gamer Essentials?") && text.contains("Could not install discord.")
+    );
+    assert!(text.contains("DoroShell is staged for your next login."));
+    assert!(h.h.join("installed-steam").exists());
+    let choice = h.root().join("gamer-essentials");
+    assert_eq!(fs::read_to_string(&choice).unwrap(), "yes\n");
+    let pacman = fs::read(h.h.join("optional-pacman")).unwrap();
+    let flatpak = fs::read(h.h.join("optional-flatpak")).unwrap();
+    // Simulate an account predating the offer. Even a missing decision must
+    // never convert a normal DoroShell update into an application install.
+    fs::remove_file(&choice).unwrap();
+    h.ok(&["update"]);
+    assert!(!choice.exists());
+    h.ok(&["remove"]);
+    assert!(h.h.join("installed-steam").exists());
+    assert_eq!(pacman, fs::read(h.h.join("optional-pacman")).unwrap());
+    assert_eq!(flatpak, fs::read(h.h.join("optional-flatpak")).unwrap());
+}

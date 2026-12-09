@@ -47,6 +47,13 @@ fn wait(jobs: &Receiver<Job>, what: &str, done: impl Fn() -> bool) {
     panic!("{what}");
 }
 
+const PALETTES: &str = concat!(
+    r##"{"windows":{"base":"#fff5fb","window":"#f4dce9","ink":"#351329","muted":"#715064","accent":"#934369","selection":"#edafd2","side":"#773353","edge":"#b9799e"},"##,
+    r##""polar":{"base":"#f4fbff","window":"#dceef9","ink":"#14324a","muted":"#46647a","accent":"#28618d","selection":"#a8d5f4","side":"#244f73","edge":"#7aa7c5"},"##,
+    r##""heretic":{"base":"#181818","window":"#221a1a","ink":"#f2f2f2","muted":"#b4b4b4","accent":"#ef4444","selection":"#b91c1c","side":"#260000","edge":"#8b0000"},"##,
+    r##""spring":{"base":"#fffdf0","window":"#e6edd0","ink":"#243b23","muted":"#53694d","accent":"#466e37","selection":"#c0d89c","side":"#3c5a30","edge":"#849b64"}}"##
+);
+
 fn entry(ui: &Hub, label: &str) -> Entry {
     ui.get_pages().iter().flat_map(|page| page.iter().collect::<Vec<_>>()).find(|entry| entry.label == label).unwrap_or_else(|| panic!("Missing control: {label}"))
 }
@@ -56,8 +63,13 @@ fn main() {
     if name.starts_with("doroshell-") || ["lxqt-config-input", "pcmanfm-qt", "choose-defaults"].contains(&name.as_str()) {
         let Some(log) = std::env::var_os("DOROSHELL_FIXTURE_LOG") else { std::process::exit(2) };
         let args: Vec<String> = std::env::args().skip(1).collect();
-        std::fs::write(Path::new(&log).join(&name), args.join("|") + "\n").expect("write fixture");
-        println!("{}", if args == ["--status"] { r#"{"preset":"heretic","managed":true}"# } else { "Fixture finished" });
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(Path::new(&log).join(&name)).expect("open fixture log");
+        std::io::Write::write_all(&mut file, (args.join("|") + "\n").as_bytes()).expect("write fixture");
+        println!("{}", match args.join(" ").as_str() {
+            "--status" => r#"{"preset":"heretic","managed":true}"#,
+            "--palettes" => PALETTES,
+            _ => "Fixture finished",
+        });
         return;
     }
 
@@ -77,7 +89,7 @@ fn main() {
     }
     std::env::set_var("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}/absent", temp.display()));
     let this = std::env::current_exe().unwrap();
-    for name in ["doroshell-start", "doroshell-theme", "doroshell-cursor", "doroshell-portable", "doroshell-input-overrides", "doroshell-config-input", "pcmanfm-qt", "choose-defaults"] {
+    for name in ["doroshell-start", "doroshell-theme", "doroshell-display", "doroshell-cursor", "doroshell-portable", "doroshell-input-overrides", "doroshell-config-input", "pcmanfm-qt", "choose-defaults"] {
         std::os::unix::fs::symlink(&this, bin.join(name)).expect("fixture binary");
     }
     std::fs::write(
@@ -86,6 +98,7 @@ fn main() {
     )
     .unwrap();
     let logged = |name: &str| std::fs::read_to_string(temp.join(name)).unwrap_or_default();
+    let clear = |name: &str| std::fs::remove_file(temp.join(name)).expect("fixture ran");
 
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     let (sender, jobs) = channel();
@@ -93,50 +106,76 @@ fn main() {
     let ui = Hub::new().unwrap();
     wire(&ui, &bin);
     ui.show().unwrap();
-    window.set_size(slint::PhysicalSize::new(570, 380));
+    window.set_size(slint::PhysicalSize::new(1120, 760));
     let click = |label: &str| {
         let entry = entry(&ui, label);
         assert!(entry.enabled, "{label} is enabled");
         ui.invoke_activate(entry.id);
     };
 
+    // Opening asks doroshell-theme for the palettes, then for what is in effect, and draws the window in it.
+    wait(&jobs, "theme status selected actual preset", || !ui.get_busy() && ui.get_current_preset() == 2);
+    assert_eq!(logged("doroshell-theme"), "--palettes\n--status\n");
+    clear("doroshell-theme");
+    assert_eq!(ui.get_theme_status(), "Current DoroShell theme: Heretic Doro");
+    assert_eq!((ui.get_preset(), ui.get_dark_apps(), ui.get_swatches().row_count()), (2, true, 4));
+    assert_eq!(ui.global::<doroshell_settings::Theme>().get_selection(), slint::Color::from_rgb_u8(0xb9, 0x1c, 0x1c));
+
     click("Edit folder links…");
     wait(&jobs, "start preferences action", || logged("doroshell-start") == "--settings\n");
     click("Portable Start preferences…");
     wait(&jobs, "portable settings action", || logged("doroshell-portable") == "\n");
-    ui.invoke_select(1);
     click("Advanced display controls…");
     wait(&jobs, "advanced preferences action", || logged("pcmanfm-qt") == "--profile|lxqt|--desktop-pref=advanced\n");
-    ui.invoke_select(2);
     click("Mouse and Touchpad settings…");
     wait(&jobs, "native input action", || logged("doroshell-config-input") == "\n");
-    ui.invoke_select(3);
     assert!(!entry(&ui, "Wi-Fi & Network…").enabled, "missing native component disabled");
     click("Choose default applications…");
     wait(&jobs, "GIO default application selector action", || logged("choose-defaults") == "--defaults\n");
     assert_eq!(ui.get_error(), "", "no launch failure reported");
 
-    // Opening the Appearance tab asks doroshell-theme which preset is active.
-    ui.invoke_select(4);
-    wait(&jobs, "theme status selected actual preset", || !ui.get_busy() && ui.get_preset() == 2);
-    assert_eq!(logged("doroshell-theme"), "--status\n");
-    assert_eq!(ui.get_theme_status(), "Current DoroShell theme: Heretic Doro");
-    ui.set_preset(1);
-    for (operation, expected) in [("--plan", "--plan|polar\n"), ("--apply", "--apply|polar\n"), ("--restore", "--restore\n")] {
-        ui.invoke_theme(operation.into());
-        assert!(ui.get_busy());
-        ui.window().dispatch_event(WindowEvent::CloseRequested);
-        ui.invoke_close_hub();
-        assert!(ui.window().is_visible(), "operation runs to completion before closing");
-        wait(&jobs, "theme action", || !ui.get_busy() && logged("doroshell-theme") == expected && ui.get_theme_status() == "Fixture finished");
-    }
+    // Categories, back and forward.
+    ui.invoke_select(3);
+    ui.invoke_select(7);
+    assert!(ui.get_can_back() && !ui.get_can_forward());
+    ui.invoke_back();
+    assert_eq!(ui.get_page(), 3);
+    ui.invoke_forward();
+    assert_eq!(ui.get_page(), 7);
+    // Search lists matching categories and links; a category result opens its page.
+    ui.set_search("network".into());
+    ui.invoke_searched("network".into());
+    assert_eq!(ui.get_page(), -1);
+    let found: Vec<(i32, String)> = ui.get_results().iter().map(|entry| (entry.id, entry.label.to_string())).collect();
+    assert!(found.iter().any(|(id, label)| *id == -6 && label == "Network and Internet") && found.iter().any(|(_, label)| label == "Wi-Fi & Network…"), "{found:?}");
+    ui.invoke_activate(-6);
+    assert_eq!((ui.get_page(), ui.get_search().as_str()), (5, ""));
 
-    ui.invoke_select(5);
+    // Apply runs only what changed, then rereads what is in effect; closing waits for it.
+    ui.invoke_select(1);
+    ui.set_preset(1);
+    ui.invoke_apply();
+    assert!(ui.get_busy());
+    ui.window().dispatch_event(WindowEvent::CloseRequested);
+    ui.invoke_close_hub();
+    assert!(ui.window().is_visible(), "operation runs to completion before closing");
+    wait(&jobs, "theme apply", || !ui.get_busy() && logged("doroshell-theme") == "--apply|polar\n--status\n");
+    clear("doroshell-theme");
+    ui.set_dark_apps(false);
+    ui.invoke_apply();
+    wait(&jobs, "application appearance", || !ui.get_busy() && logged("doroshell-theme") == "--apps|light\n--status\n");
+    clear("doroshell-theme");
+    ui.invoke_theme("--restore".into());
+    wait(&jobs, "theme restore", || !ui.get_busy() && logged("doroshell-theme") == "--restore\n--status\n");
+    clear("doroshell-theme");
+
+    ui.invoke_select(6);
     ui.set_source(1);
     ui.set_pink(true);
     for (operation, expected) in [("--plan", "--plan|--asset|gif|--pink-pointer\n"), ("--apply", "--apply|--asset|gif|--pink-pointer\n"), ("--rollback", "--rollback\n")] {
         ui.invoke_cursor(operation.into());
         wait(&jobs, "cursor settings action", || !ui.get_busy() && logged("doroshell-cursor") == expected);
+        clear("doroshell-cursor");
     }
     // The custom source refuses to run without a file, and the chooser fills the field.
     ui.set_source(2);
@@ -152,18 +191,23 @@ fn main() {
     let expected = format!("--plan|--image|{}|--pink-pointer\n", temp.join("spin.gif").display());
     wait(&jobs, "custom cursor action", || !ui.get_busy() && logged("doroshell-cursor") == expected);
 
-    // The window draws in Doro pink with a light page.
-    let (width, height) = (570usize, 380usize);
+    // Heretic draws the window dark red and black.
+    let (width, height) = (1120usize, 760usize);
     let mut buffer = vec![slint::Rgb8Pixel::default(); width * height];
     window.draw_if_needed(|renderer| {
         renderer.render(&mut buffer, width);
     });
     let pixel = |x: usize, y: usize| buffer[y * width + x];
-    assert!(pixel(3, 200).r > pixel(3, 200).g + 40, "frame is Doro pink");
-    assert!(pixel(40, 320).r > 230 && pixel(40, 320).b > 200, "page is light");
+    let (side, page) = (pixel(150, 600), pixel(1100, 690));
+    assert!(side.r > side.g + 15 && side.r < 160, "category pane is dark red: {side:?}");
+    assert!(page.r < 60 && page.g < 60 && page.b < 60, "page is dark: {page:?}");
 
-    ui.window().dispatch_event(WindowEvent::CloseRequested);
-    assert!(!ui.window().is_visible(), "finished hub closes");
+    // OK applies the theme and the scale together, then closes.
+    ui.set_preset(3);
+    ui.set_scale(150);
+    ui.invoke_ok();
+    wait(&jobs, "OK applies and closes", || !ui.get_busy() && !ui.window().is_visible());
+    assert_eq!((logged("doroshell-theme"), logged("doroshell-display")), ("--apply|spring\n".into(), "scale|150\n".into()));
     let _ = std::fs::remove_dir_all(&temp);
     println!("actions: ok");
 }

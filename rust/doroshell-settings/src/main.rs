@@ -1,15 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-use doroshell_settings::{wire, Hub};
+use doroshell_settings::{icon, icon_theme, wire, Hub};
 use slint::winit_030::winit::platform::x11::WindowAttributesExtX11;
 use slint::ComponentHandle;
 use std::process::ExitCode;
-
-/// The "preferences-desktop" icon of the icon theme LXQt is using.
-fn icon() -> Option<slint::Image> {
-    let conf = std::fs::read_to_string(gio::glib::user_config_dir().join("lxqt/lxqt.conf")).unwrap_or_default();
-    let theme = conf.lines().find_map(|line| line.strip_prefix("icon_theme=")).map(str::trim).filter(|theme| !theme.is_empty()).unwrap_or("hicolor");
-    slint::Image::load_from_path(&freedesktop_icons::lookup("preferences-desktop").with_size(48).with_theme(theme).find()?).ok()
-}
 
 fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let (mut help, mut positional) = (false, false);
@@ -41,7 +34,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let ui = Hub::new()?;
     let exe = std::env::current_exe()?;
     wire(&ui, exe.parent().ok_or("no program directory")?);
-    if let Some(icon) = icon() {
+    if let Some(icon) = icon(&icon_theme(), &["preferences-desktop"], 48) {
         ui.set_window_icon(icon);
     }
     ui.run()?;

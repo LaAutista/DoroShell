@@ -17,14 +17,21 @@ pub struct Edit {
 
 pub type Palette = BTreeMap<String, String>;
 
+/// Heretic as RC2 drew it: kept so the C++ inventory is reproduced exactly.
+const RC2_HERETIC: &str = "#222124 #302c30 #f8eeee #c3aeb6 #d97682 #70323d #211c20 #a65c68 #838083";
+
 pub fn palette(preset: &str) -> Res<Palette> {
     let row = match preset {
         "windows" => "#fff5fb #f4dce9 #351329 #715064 #934369 #edafd2 #773353 #b9799e #a2748a",
         "polar" => "#f4fbff #dceef9 #14324a #46647a #28618d #a8d5f4 #244f73 #7aa7c5 #67849e",
-        "heretic" => "#222124 #302c30 #f8eeee #c3aeb6 #d97682 #70323d #211c20 #a65c68 #838083",
+        "heretic" => "#181818 #221a1a #f2f2f2 #b4b4b4 #ef4444 #b91c1c #260000 #8b0000 #3a1010",
         "spring" => "#fffdf0 #e6edd0 #243b23 #53694d #466e37 #c0d89c #3c5a30 #849b64 #728869",
         _ => return Err("Choose windows, polar, heretic or spring.".into()),
     };
+    Ok(colours(row))
+}
+
+fn colours(row: &str) -> Palette {
     let roles = "base window ink muted accent selection side edge tray";
     let mut p = Palette::new();
     for (role, color) in roles.split(' ').zip(row.split(' ')) {
@@ -32,7 +39,7 @@ pub fn palette(preset: &str) -> Res<Palette> {
         p.insert(role.into(), color.into());
         p.insert(format!("{role}RGB"), format!("{r},{g},{b}"));
     }
-    Ok(p)
+    p
 }
 
 pub fn rgb(color: &str) -> [u8; 3] {
@@ -77,7 +84,23 @@ fn render(file: &str, mut p: Palette, glass: bool) -> String {
 /// `legacy` reproduces the C++ inventory (Openbox) so that its receipts verify and restore.
 /// Every managed file and setting for a preset; `scale` sizes the Xfwm4 frame (1.0 = 100%).
 pub fn edits(preset: &str, legacy: bool, scale: f32) -> Res<Vec<Edit>> {
-    let p = palette(preset)?;
+    edits_with(preset, legacy, scale, false)
+}
+
+/// Application interiors under a light shell when applications are dark: Breeze Dark's surfaces,
+/// with the preset's accent as the selection.
+fn dark_interiors(p: &Palette) -> Palette {
+    let mut d = colours("#1b1e20 #2a2e32 #fcfcfc #a1a9b1 #3daee9 #3daee9 #1b1e20 #4d4d4d #2a2e32");
+    for (to, from) in [("selection", "accent"), ("selectionRGB", "accentRGB")] {
+        d.insert(to.into(), p[from].clone());
+    }
+    d
+}
+
+/// `dark_apps` gives a light preset dark application interiors; the shell keeps the preset's colours.
+pub fn edits_with(preset: &str, legacy: bool, scale: f32, dark_apps: bool) -> Res<Vec<Edit>> {
+    let p = if legacy && preset == "heretic" { colours(RC2_HERETIC) } else { palette(preset)? };
+    let apps = if dark_apps && !legacy && preset != "heretic" { dark_interiors(&p) } else { p.clone() };
     let mut all = Vec::new();
     let mut file = |name: String, bytes: &[u8]| {
         all.push(Edit { path: name, kind: "file", section: String::new(), key: String::new(), desired: b64(bytes) })
@@ -89,10 +112,10 @@ pub fn edits(preset: &str, legacy: bool, scale: f32) -> Res<Vec<Edit>> {
             file(format!(".config/doroshell/{prefix}{suffix}"), render(&source, p.clone(), glass).as_bytes());
         }
     }
-    file(".local/share/color-schemes/DoroShell.colors".into(), render("scheme.colors", p.clone(), false).as_bytes());
+    file(".local/share/color-schemes/DoroShell.colors".into(), render("scheme.colors", apps.clone(), false).as_bytes());
     file(
         ".local/share/org.kde.syntax-highlighting/themes/doroshell.theme".into(),
-        render("kate.json", p.clone(), false).as_bytes(),
+        render("kate.json", apps.clone(), false).as_bytes(),
     );
     if legacy {
         file(".local/share/themes/DoroShell/openbox-3/themerc".into(), render("themerc", p.clone(), false).as_bytes());
@@ -131,7 +154,7 @@ pub fn edits(preset: &str, legacy: bool, scale: f32) -> Res<Vec<Edit>> {
         ("tooltip_base_color", "base"),
         ("tooltip_text_color", "ink"),
     ] {
-        ini("lxqt/lxqt.conf", "Palette", key, &p[role]);
+        ini("lxqt/lxqt.conf", "Palette", key, &apps[role]);
     }
     ini("lxqt/lxqt.conf", "Qt", "style", "Fusion");
     ini("lxqt/lxqt.conf", "General", "icon_theme", if preset == "heretic" { "breeze-dark" } else { "breeze" });

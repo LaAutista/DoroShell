@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 mod bundle;
 mod cli;
+mod gamer;
 mod io;
 mod transaction;
 use cli::Options;
@@ -235,6 +236,17 @@ fn perform(mut o: Options, os_release: &Path) -> Result<()> {
         a.rev.clone()
     } else {
         bundle::prerequisites(true, o.packages)?;
+        if o.action == "apply"
+            && o.packages
+            && !installed
+            && !legacy
+            && active.is_none()
+            && env::var_os("HOME").as_deref() == Some(o.home.as_os_str())
+        {
+            if let Err(e) = gamer::offer(&o.home, os_release) {
+                eprintln!("Skipped Gamer Essentials: {e}");
+            }
+        }
         let reference = if channel == "stable" {
             "refs/tags/stable"
         } else if !o.rc2_revision.is_empty() {

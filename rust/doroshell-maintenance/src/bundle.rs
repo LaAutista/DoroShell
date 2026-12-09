@@ -171,18 +171,23 @@ pub(crate) fn prerequisites(apply: bool, may_install: bool) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn release_value<'a>(release: &'a str, key: &str) -> &'a str {
+    release
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v.trim().trim_matches(['"', '\'']))
+        .unwrap_or("")
+}
+
 pub(crate) fn install_blockers(home: &Path, os_release: &Path) -> Result<Vec<String>> {
     let release = fs::read_to_string(os_release)?;
-    let value = |key: &str| {
-        release
-            .lines()
-            .filter_map(|l| l.split_once('='))
-            .find(|(k, _)| *k == key)
-            .map(|(_, v)| v.trim_matches(['"', '\'']))
-            .unwrap_or("")
-    };
     let mut errs = Vec::new();
-    if value("ID") != "arch" && !value("ID_LIKE").split_whitespace().any(|t| t == "arch") {
+    if !matches!(release_value(&release, "ID"), "arch" | "cachyos")
+        && !release_value(&release, "ID_LIKE")
+            .split_whitespace()
+            .any(|t| t == "arch")
+    {
         errs.push("Install on Arch Linux or an Arch-based distribution.".into());
     }
     if !env::var("XDG_CURRENT_DESKTOP")

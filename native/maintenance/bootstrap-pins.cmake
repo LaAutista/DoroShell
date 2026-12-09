@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.22)
 get_filename_component(root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 set(files rust/doroshell-maintenance/bootstrap/Cargo.toml rust/doroshell-maintenance/bootstrap/Cargo.lock)
-foreach(module main io bundle cli transaction)
+foreach(module main io bundle cli gamer transaction)
     list(APPEND files "rust/doroshell-maintenance/src/${module}.rs")
 endforeach()
 list(APPEND files rust/doroshell-check/src/packages.rs)

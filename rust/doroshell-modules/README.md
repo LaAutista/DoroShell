@@ -11,6 +11,7 @@ Use `doroshell-modules MODULE --plan` to preview the settings for the current us
 | `clipboard` | Adds the clipboard button beside the notification area and starts DoroClipboard at login. |
 | `wallpaper-glass` | Enables wallpaper-derived glass. |
 | `dolphin`, `kate` | Selects Dolphin for folders or Kate for plain text in both user MIME defaults files. |
+| `file-manager` | Desktop setup supplies a Dolphin → PCManFM-Qt folder default and a Super+E home shortcut when the user has no preference. The stock Ctrl+Alt+E binding also opens the chosen file manager. |
 | `dolphin-dark`, `kate-dark` | Selects Breeze Dark for the individual application when the DoroShell theme leaves the choice free. |
 | `start-shortcut` | Binds Alt+F1 to Start. Replacing an existing personal binding requires `--replace-start-shortcut`. |
 

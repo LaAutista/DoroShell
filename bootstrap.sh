@@ -17,11 +17,12 @@ raw=https://raw.githubusercontent.com/LaAutista/DoroShell/main
 cat >"$d/inputs" <<'INPUTS'
 c7ad7ad310a0b5c08829a8d49bc980005c3deaec7cfa478ec8893f8b94ab1557  rust/doroshell-maintenance/bootstrap/Cargo.toml
 78ef083c9836661233f19e6e5ca91c52cde4c5577f745c72bd4ec0e453093466  rust/doroshell-maintenance/bootstrap/Cargo.lock
-7b83c303d83f3828d5cfdcfd79f97ddb2233900fd337138fd3305b65e3a8c158  rust/doroshell-maintenance/src/main.rs
+97c63e4f1f1e600515eec7adecdd1d7c5d23242adee8369faca698bbcf421dd1  rust/doroshell-maintenance/src/main.rs
 6b6aeabd483bea201835c5e2aba197ec742a8a6562e994dcb37c910e9ce5fe7b  rust/doroshell-maintenance/src/io.rs
-d4b2bd168fad29f8b122b07eedac921e1e4e47ce5fbcec871f68cca53510c660  rust/doroshell-maintenance/src/bundle.rs
+c0bc13a142d454fe5ae1a58ae4d0294219bfe2305dff48865d2c045a48cda74a  rust/doroshell-maintenance/src/bundle.rs
 4214f3219a93e41768713c525ba84aa1ef80e3ef7a6714f55f9cbfec374eff11  rust/doroshell-maintenance/src/cli.rs
-b3ec9ff38b86d4554cf1aea4e9301c2db483ef2d613b8bdc1c7eee979d6ee756  rust/doroshell-maintenance/src/transaction.rs
+d740a0b8254769184a9c619879b33093122c2b2361c838ba0a7be8c1ff862c03  rust/doroshell-maintenance/src/gamer.rs
+9794f266cc43a40c569cac9242b44c08a4f859010cd04ab3fec7b08aebe1ea5f  rust/doroshell-maintenance/src/transaction.rs
 79c0047780f45d5a6912f3edb2f68765dddca2a445b63e9d3d81db42065f31a2  rust/doroshell-check/src/packages.rs
 INPUTS
 while read -r hash file; do

@@ -1,0 +1,361 @@
+diff --git a/pcmanfm/application.cpp b/pcmanfm/application.cpp
+index 4c91599..d7dc8d8 100644
+--- a/pcmanfm/application.cpp
++++ b/pcmanfm/application.cpp
+@@ -594,7 +594,7 @@ void Application::launchFiles(const QString& cwd, const QStringList& paths, bool
+         if(pathName == "~") { // special case for home dir
+             path = Fm::FilePath::homeDir();
+         }
+-        if(pathName[0] == '/') { // absolute path
++        else if(pathName[0] == '/') { // absolute path
+             path = Fm::FilePath::fromLocalPath(pathName.constData());
+         }
+         else if(pathName.contains(":/")) { // URI
+@@ -606,6 +606,13 @@ void Application::launchFiles(const QString& cwd, const QStringList& paths, bool
+             }
+             path = cwd_path.relativePath(pathName.constData());
+         }
++        // Desktop shortcuts invoke the stock-compatible pcmanfm-qt command, which
++        // forwards these paths to the running desktop's D-Bus service.
++        if(enableDesktopManager_ && !inNewWindow && !reopenLastTabs && _paths.size() == 1
++           && (pathName == "~" || pathName == "computer:///" || pathName == "network:///" || pathName == "trash:///")
++           && openDefaultFolders({path})) {
++            return;
++        }
+         pathList.push_back(std::move(path));
+     }
+ 
+@@ -733,7 +740,11 @@ void Application::setWallpaper(const QString& path, const QString& modeString) {
+  * a tab showing its content.
+  */
+ void Application::ShowFolders(const QStringList& uriList, const QString& startupId __attribute__((unused))) {
+-    if(!uriList.isEmpty()) {
++    Fm::FilePathList folders;
++    for(const auto& uri : uriList) {
++        folders.push_back(Fm::FilePath::fromPathStr(uri.toUtf8().constData()));
++    }
++    if(!folders.empty() && !openDefaultFolders(folders)) {
+         launchFiles(QDir::currentPath(), uriList, false, false);
+     }
+ }
+@@ -743,12 +754,15 @@ void Application::ShowFolders(const QStringList& uriList, const QString& startup
+  */
+ void Application::ShowItems(const QStringList& uriList, const QString& startupId __attribute__((unused))) {
+     std::unordered_map<Fm::FilePath, Fm::FilePathList, Fm::FilePathHash> groups;
++    QStringList selection;
+     Fm::FilePathList folders; // used only for keeping the original order
+     for(const auto& u : uriList) {
+         if(auto path = Fm::FilePath::fromPathStr(u.toStdString().c_str())) {
+             if(auto parent = path.parent()) {
+                 auto paths = groups[parent];
+                 if(std::find(paths.cbegin(), paths.cend(), path) == paths.cend()) {
++                    // Dolphin --select expects native paths for local names with literal URI characters.
++                    selection.push_back(QString::fromUtf8(path.toString().get()));
+                     groups[parent].push_back(std::move(path));
+                 }
+                 // also remember the order of parent folders
+@@ -759,7 +773,7 @@ void Application::ShowItems(const QStringList& uriList, const QString& startupId
+         }
+     }
+ 
+-    if(groups.empty()) {
++    if(groups.empty() || openDefaultFolders(folders, nullptr, selection)) {
+         return;
+     }
+ 
+diff --git a/pcmanfm/autorundialog.cpp b/pcmanfm/autorundialog.cpp
+index 6a07db2..8655f20 100644
+--- a/pcmanfm/autorundialog.cpp
++++ b/pcmanfm/autorundialog.cpp
+@@ -22,6 +22,7 @@
+ #include <QListWidgetItem>
+ #include "application.h"
+ #include "mainwindow.h"
++#include "launcher.h"
+ #include <libfm-qt6/core/filepath.h>
+ #include <libfm-qt6/core/iconinfo.h>
+ 
+@@ -73,8 +74,8 @@ void AutoRunDialog::accept() {
+             g_app_info_launch(app, filelist, nullptr, nullptr);
+             g_list_free(filelist);
+         }
+-        else {
+-            // the default action, open the mounted folder in the file manager
++        else if(!openDefaultFolders({Fm::FilePath{gf, true}})) {
++            // No external file manager accepted the mounted folder.
+             Application* app = static_cast<Application*>(qApp);
+             Settings& settings = app->settings();
+             Fm::FilePath path{gf, true};
+diff --git a/pcmanfm/desktoppreferencesdialog.cpp b/pcmanfm/desktoppreferencesdialog.cpp
+index c061bf2..fc30417 100644
+--- a/pcmanfm/desktoppreferencesdialog.cpp
++++ b/pcmanfm/desktoppreferencesdialog.cpp
+@@ -169,7 +169,7 @@ DesktopPreferencesDialog::DesktopPreferencesDialog(QWidget* parent, Qt::WindowFl
+   ui.rightMargin->setValue(settings.workAreaMargins().right());
+   ui.bottomMargin->setValue(settings.workAreaMargins().bottom());
+ 
+-  ui.defaultFileManager->setChecked(settings.openWithDefaultFileManager());
++  ui.defaultFileManager->hide(); // The desktop follows the inode/directory association.
+ 
+   ui.allSticky->setChecked(settings.allSticky());
+ 
+@@ -256,7 +256,6 @@ void DesktopPreferencesDialog::applySettings()
+                                        ui.rightMargin->value(),
+                                        ui.bottomMargin->value()));
+ 
+-  settings.setOpenWithDefaultFileManager(ui.defaultFileManager->isChecked());
+ 
+   settings.setAllSticky(ui.allSticky->isChecked());
+ 
+diff --git a/pcmanfm/desktopwindow.cpp b/pcmanfm/desktopwindow.cpp
+index bae5120..427a5f1 100644
+--- a/pcmanfm/desktopwindow.cpp
++++ b/pcmanfm/desktopwindow.cpp
+@@ -267,7 +267,8 @@ void DesktopWindow::updateShortcutsFromSettings(Settings& settings, bool allowSh
+     const QStringList ds = settings.desktopShortcuts();
+     Fm::FilePathList paths;
+     // Trash
+-    if(ds.contains(QLatin1String("Trash")) && settings.useTrash()) {
++    if(ds.contains(QLatin1String("Trash")) && settings.trashEnabled()
++       && (settings.supportTrash() || externalFolderAppSupportsTrash())) {
+         createTrash();
+     }
+     else {
+@@ -343,7 +344,7 @@ void DesktopWindow::createTrashShortcut(int items) {
+         }
+     }
+     else {
+-        name = tr("Trash (Empty)");
++        name = items == 0 ? tr("Trash (Empty)") : tr("Trash");
+     }
+     g_key_file_set_string(kf, "Desktop Entry", "Name", name.toStdString().c_str());
+ 
+@@ -355,15 +356,8 @@ void DesktopWindow::createTrashShortcut(int items) {
+ 
+ void DesktopWindow::createHomeShortcut() {
+     GKeyFile* kf = g_key_file_new();
+-    if(static_cast<Application* >(qApp)->settings().openWithDefaultFileManager()) {
+-        // let the default file manager open the home folder
+-        g_key_file_set_string(kf, "Desktop Entry", "Type", "Link");
+-        g_key_file_set_string(kf, "Desktop Entry", "URL", Fm::FilePath::homeDir().toString().get());
+-    }
+-    else {
+-        g_key_file_set_string(kf, "Desktop Entry", "Type", "Application");
+-        g_key_file_set_string(kf, "Desktop Entry", "Exec", Fm::CStrPtr(g_strconcat("pcmanfm-qt ", Fm::FilePath::homeDir().toString().get(), nullptr)).get());
+-    }
++    g_key_file_set_string(kf, "Desktop Entry", "Type", "Application");
++    g_key_file_set_string(kf, "Desktop Entry", "Exec", "pcmanfm-qt \"~\"");
+     g_key_file_set_string(kf, "Desktop Entry", "Icon", "user-home");
+     g_key_file_set_string(kf, "Desktop Entry", "Name", g_get_user_name());
+ 
+@@ -409,6 +403,8 @@ void DesktopWindow::createTrash() {
+     // check if trash is supported by the current vfs
+     // if gvfs is not installed, this can be unavailable.
+     if(!g_file_query_exists(trashPath.gfile().get(), nullptr)) {
++        // A KIO file manager can browse Trash even without a GVfs item count.
++        createTrashShortcut(-1);
+         trashMonitor_ = nullptr;
+         return;
+     }
+@@ -991,7 +987,6 @@ void DesktopWindow::updateFromSettings(Settings& settings, bool changeSlide, boo
+     setForeground(settings.desktopFgColor());
+     setBackground(settings.desktopBgColor());
+     setShadow(settings.desktopShadowColor());
+-    fileLauncher_.setOpenWithDefaultFileManager(settings.openWithDefaultFileManager());
+     desktopHideItems_ = settings.desktopHideItems(static_cast<Application*>(qApp)->underWayland() ? screenName_ : QString());
+     if(desktopHideItems_) {
+         // hide all items by hiding the list view and also
+@@ -1381,21 +1376,16 @@ void DesktopWindow::trustOurDesktopShortcut(std::shared_ptr<const Fm::FileInfo>
+     }
+     const QString fileName = QString::fromStdString(file->name());
+     bool isHome(fileName == QLatin1String("user-home.desktop") && ds.contains(QLatin1String("Home")));
+-    // we need this in advance because we get execStr with a nested ternary operator below
+-    auto homeExec = isHome && settings.openWithDefaultFileManager()
+-                        ? Fm::FilePath::homeDir().toString()
+-                        : Fm::CStrPtr(g_strconcat("pcmanfm-qt ", Fm::FilePath::homeDir().toString().get(), nullptr));
+-    const char* execStr = isHome ? homeExec.get() :
++    const char* execStr = isHome ? "pcmanfm-qt \"~\"" :
+                           fileName == QLatin1String("trash-can.desktop") && ds.contains(QLatin1String("Trash")) ? "pcmanfm-qt trash:///" :
+                           fileName == QLatin1String("computer.desktop") && ds.contains(QLatin1String("Computer")) ? "pcmanfm-qt computer:///" :
+                           fileName == QLatin1String("network.desktop") && ds.contains(QLatin1String("Network")) ? "pcmanfm-qt network:///" : nullptr;
+     if(execStr) {
+         GKeyFile* kf = g_key_file_new();
+         if(g_key_file_load_from_file(kf, file->path().toString().get(), G_KEY_FILE_NONE, nullptr)) {
+-            Fm::CStrPtr str{g_key_file_get_string(kf, "Desktop Entry",
+-                                                  isHome && settings.openWithDefaultFileManager() ? "URL" : "Exec",
+-                                                  nullptr)};
+-            if(str && strcmp(str.get(), execStr) == 0) {
++            Fm::CStrPtr type{g_key_file_get_string(kf, "Desktop Entry", "Type", nullptr)};
++            Fm::CStrPtr str{g_key_file_get_string(kf, "Desktop Entry", "Exec", nullptr)};
++            if(g_strcmp0(type.get(), "Application") == 0 && g_strcmp0(str.get(), execStr) == 0) {
+                 file->setTrustable(true);
+             }
+         }
+diff --git a/pcmanfm/desktopwindow.h b/pcmanfm/desktopwindow.h
+index 3f0bcda..d0bb7fc 100644
+--- a/pcmanfm/desktopwindow.h
++++ b/pcmanfm/desktopwindow.h
+@@ -194,7 +194,7 @@ private:
+     QTimer* wallpaperTimer_;
+     bool wallpaperRandomize_;
+     QPixmap wallpaperPixmap_;
+-    Launcher fileLauncher_;
++    DesktopLauncher fileLauncher_;
+     bool desktopHideItems_;
+ 
+     int screenNum_; // for X11
+diff --git a/pcmanfm/launcher.cpp b/pcmanfm/launcher.cpp
+index 3adb700..bb133a3 100644
+--- a/pcmanfm/launcher.cpp
++++ b/pcmanfm/launcher.cpp
+@@ -20,12 +20,68 @@
+ 
+ #include "launcher.h"
+ #include <QFileInfo>
++#include <QProcess>
+ #include "mainwindow.h"
+ #include "application.h"
+ #include <libfm-qt6/core/filepath.h>
+ 
+ namespace PCManFM {
+ 
++static bool isDolphin(GAppInfo* app) {
++    return QFileInfo(QString::fromUtf8(g_app_info_get_executable(app))).fileName() == QLatin1String("dolphin");
++}
++
++static Fm::GAppInfoPtr externalFolderApp() {
++    Fm::GAppInfoPtr app{g_app_info_get_default_for_type("inode/directory", FALSE), false};
++    if(app && (g_strcmp0(g_app_info_get_id(app.get()), "pcmanfm-qt.desktop") == 0
++               || QFileInfo(QString::fromUtf8(g_app_info_get_executable(app.get()))).fileName() == QLatin1String("pcmanfm-qt"))) {
++        app.reset();
++    }
++    return app;
++}
++
++bool externalFolderAppSupportsTrash() {
++    auto app = externalFolderApp();
++    if(!app) {
++        return false;
++    }
++    auto types = g_app_info_get_supported_types(app.get());
++    return isDolphin(app.get()) || (types && g_strv_contains(types, "x-scheme-handler/trash"));
++}
++
++bool openDefaultFolders(const Fm::FilePathList& folders, GAppLaunchContext* context,
++                        const QStringList& selectItems) {
++    auto app = externalFolderApp();
++    if(!app || folders.empty()) {
++        return false;
++    }
++    const bool dolphin = isDolphin(app.get());
++    if(dolphin && !selectItems.isEmpty()) {
++        return QProcess::startDetached(QString::fromUtf8(g_app_info_get_executable(app.get())), QStringList{QStringLiteral("--select"), QStringLiteral("--")} + selectItems);
++    }
++    GList* uris = nullptr;
++    for(const auto& folder : folders) {
++        auto uri = folder.uri();
++        const char* target = uri.get();
++        // KIO exposes mounted devices in Places and network locations under remote:/.
++        if(dolphin && folder == Fm::FilePath::fromUri("computer:///")) {
++            target = "file:///";
++        }
++        else if(dolphin && folder == Fm::FilePath::fromUri("network:///")) {
++            target = "remote:/";
++        }
++        uris = g_list_prepend(uris, g_strdup(target));
++    }
++    uris = g_list_reverse(uris);
++    const bool opened = g_app_info_launch_uris(app.get(), uris, context, nullptr);
++    g_list_free_full(uris, g_free);
++    return opened;
++}
++
++bool DesktopLauncher::openFolder(GAppLaunchContext* ctx, const Fm::FileInfoList& folders, Fm::GErrorPtr& err) {
++    return openDefaultFolders(folders.paths(), ctx) || Launcher::openFolder(ctx, folders, err);
++}
++
+ Launcher::Launcher(PCManFM::MainWindow* mainWindow):
+     Fm::FileLauncher(),
+     mainWindow_(mainWindow),
+diff --git a/pcmanfm/launcher.h b/pcmanfm/launcher.h
+index 336a6a7..aeb625d 100644
+--- a/pcmanfm/launcher.h
++++ b/pcmanfm/launcher.h
+@@ -27,6 +27,12 @@ namespace PCManFM {
+ 
+ class MainWindow;
+ 
++bool externalFolderAppSupportsTrash();
++
++// A false return leaves the caller responsible for its normal PCManFM fallback.
++bool openDefaultFolders(const Fm::FilePathList& folders, GAppLaunchContext* context = nullptr,
++                        const QStringList& selectItems = {});
++
+ class Launcher : public Fm::FileLauncher {
+ public:
+     Launcher(MainWindow* mainWindow = nullptr);
+@@ -58,6 +64,13 @@ private:
+     bool openWithDefaultFileManager_;
+ };
+ 
++class DesktopLauncher : public Launcher {
++public:
++    using Launcher::Launcher;
++protected:
++    bool openFolder(GAppLaunchContext* ctx, const Fm::FileInfoList& folders, Fm::GErrorPtr& err) override;
++};
++
+ }
+ 
+ #endif // PCMANFM_LAUNCHER_H
+diff --git a/pcmanfm/settings.h b/pcmanfm/settings.h
+index 7c1e1e1..130d2cf 100644
+--- a/pcmanfm/settings.h
++++ b/pcmanfm/settings.h
+@@ -728,13 +728,14 @@ public:
+         ctrlRightClick_ = value;
+     }
+ 
+-    bool useTrash() const {
+-        if(!supportTrash_) {
+-            return false;
+-        }
++    bool trashEnabled() const {
+         return useTrash_;
+     }
+ 
++    bool useTrash() const {
++        return supportTrash_ && trashEnabled();
++    }
++
+     void setUseTrash(bool useTrash) {
+         useTrash_ = useTrash;
+     }
+diff --git a/pcmanfm/view.cpp b/pcmanfm/view.cpp
+index f08a4e0..5e5bc01 100644
+--- a/pcmanfm/view.cpp
++++ b/pcmanfm/view.cpp
+@@ -81,8 +81,12 @@ void View::onNewWindow() {
+         openFolderAndSelectFile(files.front());
+     }
+     else {
+-        Application* app = static_cast<Application*>(qApp);
+-        app->openFolders(std::move(files));
++        if(dynamic_cast<DesktopLauncher*>(fileLauncher())) {
++            launchFiles(std::move(files));
++        }
++        else {
++            static_cast<Application*>(qApp)->openFolders(std::move(files));
++        }
+     }
+ }
+ 
+@@ -208,7 +212,7 @@ void View::launchFiles(Fm::FileInfoList files, bool inNewTabs) {
+         if(auto launcher = dynamic_cast<Launcher*>(fileLauncher())) {
+             // this happens on desktop
+             if(!launcher->hasMainWindow()) {
+-                if(!inNewTabs && launcher->openWithDefaultFileManager()) {
++                if(dynamic_cast<DesktopLauncher*>(launcher)) {
+                     launcher->launchFiles(nullptr, std::move(files));
+                     return;
+                 }

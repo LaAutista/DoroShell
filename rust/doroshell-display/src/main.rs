@@ -384,6 +384,10 @@ fn restore() -> i32 {
             note(error);
         }
     }
+    // Title bars drawn by an earlier release or at another scale are brought to the saved one; a matching frame is left alone.
+    for problem in [saved::redraw_frame(), saved::scale_title_font(scale)].into_iter().filter_map(Result::err) {
+        note(problem);
+    }
     if saved.get("vsync").is_none() && saved.get("rates").is_none() {
         return code;
     }

@@ -13,6 +13,7 @@ pub const NAMES: &[&str] = &[
     "taskbar",
     "taskbar-size",
     "taskbar-drag",
+    "file-manager",
     "dolphin",
     "kate",
     "dolphin-dark",
@@ -22,7 +23,8 @@ pub const NAMES: &[&str] = &[
 ];
 pub const PANEL: &str = ".config/doroshell/panel.conf";
 const STOCK: &str = ".config/lxqt/panel.conf";
-const SHORTCUT: &str = ".config/lxqt/globalkeyshortcuts.conf";
+pub const SHORTCUT: &str = ".config/lxqt/globalkeyshortcuts.conf";
+pub const MIME: &str = ".config/mimeapps.list";
 pub const OPENBOX: &str = ".config/openbox/rc.xml";
 const GLASS: &str = ".config/doroshell/wallpaper-glass.json";
 const CLIP: &str = ".config/autostart/doroshell-clipboard.desktop";
@@ -37,7 +39,8 @@ pub fn paths(module: &str, openbox: bool) -> &'static [&'static str] {
         "wallpaper-glass" => &[GLASS],
         "taskbar" => &[STOCK],
         "taskbar-size" | "taskbar-drag" => &[PANEL],
-        "dolphin" | "kate" => &[".config/mimeapps.list", ".config/lxqt-mimeapps.list"],
+        "file-manager" => &[MIME, SHORTCUT],
+        "dolphin" | "kate" => &[MIME, ".config/lxqt-mimeapps.list"],
         "dolphin-dark" => &[".config/dolphinrc"],
         "kate-dark" => &[".config/katerc"],
         "start-shortcut" => &[SHORTCUT],
@@ -48,7 +51,7 @@ pub fn paths(module: &str, openbox: bool) -> &'static [&'static str] {
 pub fn inherited(name: &str) -> bool {
     matches!(name, OPENBOX | SHORTCUT | STOCK)
 }
-fn groups(s: &str) -> Result<Vec<&str>> {
+pub(crate) fn groups(s: &str) -> Result<Vec<&str>> {
     let mut out = Vec::new();
     for line in s.lines().map(str::trim).filter(|l| l.starts_with('[')) {
         let g = line
@@ -102,7 +105,7 @@ pub fn task_panel(s: &str) -> Result<(&str, String)> {
     }
     task.ok_or("Stage the DoroShell panel before changing taskbar settings".into())
 }
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -122,7 +125,7 @@ fn percent_decode(s: &str) -> String {
     }
     String::from_utf8_lossy(&out).into_owned()
 }
-fn ini_edit(file: &'static str, group: &str, key: &str, value: Value) -> Edit {
+pub(crate) fn ini_edit(file: &'static str, group: &str, key: &str, value: Value) -> Edit {
     Edit {
         file,
         key: Key::Ini(group.into(), key.into()),
@@ -138,6 +141,7 @@ pub fn edits(
 ) -> Result<Vec<Edit>> {
     let mut out = Vec::new();
     match module {
+        "file-manager" => return crate::folders::edits(home, o, base),
         "single-desktop" if openbox => {
             for key in ["number", "firstdesk"] {
                 out.push(Edit {

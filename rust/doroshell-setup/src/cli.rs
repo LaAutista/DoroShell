@@ -145,13 +145,13 @@ fn check_files(
 ) -> Result<()> {
     for (k, r) in files.as_object().ok_or("Missing launcher inventory")? {
         let current = read(&path(home, k)?)?;
-        if let Err(error) = transition(k, &current, &r[from], &r[to], workspace) {
+        if let Err(error) = transition(k, &current, &r[from], &r[to], workspace, r) {
             // xfconfd flushes later. Undo is safe if the disk already holds
             // either receipt endpoint and the owning daemon confirms our values.
             if !releasing
                 || k != crate::xfconf::FILE
                 || current["mode"] != r["after"]["mode"]
-                || transition(k, &current, &r["after"], &r["original"], workspace).is_err()
+                || transition(k, &current, &r["after"], &r["original"], workspace, r).is_err()
                 || !crate::deferred::live_values_applied(home, workspace)?
             {
                 return Err(error);
@@ -181,7 +181,7 @@ pub(crate) fn finish(home: &Path, file: &Path, j: &mut Value) -> Result<()> {
             &r["after"]
         };
         let f = path(home, k)?;
-        transition(k, &read(&f)?, before, target, workspace)?;
+        transition(k, &read(&f)?, before, target, workspace, r)?;
         endpoints.insert(k.clone(), (f, before.clone(), target.clone()));
     }
     if undo || downgrade {
@@ -210,7 +210,7 @@ pub(crate) fn finish(home: &Path, file: &Path, j: &mut Value) -> Result<()> {
             None
         };
         let current = read(f)?;
-        let dest = transition(k, &current, before, target, workspace)?;
+        let dest = transition(k, &current, before, target, workspace, &j["files"][k])?;
         if dest != current {
             if matches!(k.as_str(), UPDATE_COMMAND | REMOVE_COMMAND) && current == absent() {
                 create_new(f, &dest)?;
@@ -220,7 +220,7 @@ pub(crate) fn finish(home: &Path, file: &Path, j: &mut Value) -> Result<()> {
         }
     }
     for (k, (f, _, target)) in &endpoints {
-        transition(k, &read(f)?, target, target, workspace)?;
+        transition(k, &read(f)?, target, target, workspace, &j["files"][k])?;
     }
     if downgrade {
         return write(file, &j["legacy"]);
@@ -236,6 +236,56 @@ pub(crate) fn finish(home: &Path, file: &Path, j: &mut Value) -> Result<()> {
     Ok(())
 }
 fn switch_files(
+    home: &Path,
+    bin: &Path,
+    scope: &str,
+    op: &str,
+    claim_workspace: bool,
+) -> Result<()> {
+    if !matches!(scope, "desktop" | "display-restore")
+        || !bin.join("../.doroshell-folder-defaults-v1").try_exists()?
+    {
+        return switch_launcher_files(home, bin, scope, op, claim_workspace);
+    }
+    let folder = |mode: &str| -> Result<()> {
+        let status = Command::new(bin.join("doroshell-modules"))
+            .args(["file-manager", mode, "--claim", "desktop", "--home"])
+            .arg(home)
+            .env("HOME", home)
+            .status()?;
+        if !status.success() {
+            return Err(format!("Could not {mode} the desktop folder preferences").into());
+        }
+        Ok(())
+    };
+    let (_, journal) = load(&receipt(home, scope)?, scope)?;
+    let releasing = matches!(op, "undo" | "restore-rc2")
+        || op == "recover"
+            && matches!(journal["phase"].as_str(), Some("undoing" | "restoring-rc2"));
+    let owned = path(home, &format!("{STATE}/modules/file-manager.json"))?.try_exists()?;
+    if op == "apply" && !owned {
+        folder("--plan")?;
+    }
+    if !journal.is_null() && owned && releasing {
+        if journal["phase"] == "installed" {
+            release_ok(home, &journal["files"], false)?;
+        }
+        folder("--recover")?;
+        folder("--undo")?;
+    }
+    switch_launcher_files(home, bin, scope, op, claim_workspace)?;
+    match op {
+        "plan" => folder("--plan"),
+        "apply" | "recover" if !releasing && receipt(home, scope)?.try_exists()? => {
+            if owned {
+                folder("--recover")?;
+            }
+            folder("--apply")
+        }
+        _ => Ok(()),
+    }
+}
+fn switch_launcher_files(
     home: &Path,
     bin: &Path,
     scope: &str,
@@ -276,7 +326,7 @@ fn switch_files(
         if op == "recover" {
             return Ok(());
         }
-        return switch_files(home, bin, scope, op, claim_workspace);
+        return switch_launcher_files(home, bin, scope, op, claim_workspace);
     }
     if op == "recover" {
         return Ok(());
@@ -301,7 +351,7 @@ fn switch_files(
         if matches!(scope, "snap" | "session") {
             release_ok(home, &j["files"], workspace)?;
             crate::reapply::prepare(home, scope, &raw)?;
-            return switch_files(home, bin, scope, "undo", false);
+            return switch_launcher_files(home, bin, scope, "undo", false);
         }
         // A freshly acquired Rust scope owns no legacy bindings to resurrect.
         // Standalone migrated installs own only their wm scope.
@@ -310,7 +360,7 @@ fn switch_files(
             if disk != absent() {
                 let migration: Value = serde_json::from_slice(&bytes(&disk)?)?;
                 if migration["wm"] == true {
-                    return switch_files(home, bin, scope, "undo", false);
+                    return switch_launcher_files(home, bin, scope, "undo", false);
                 }
             }
         }
@@ -355,7 +405,7 @@ fn switch_files(
             crate::deferred::baseline(home, &current)?
         } else if acquiring {
             let old = &rows[&k];
-            transition(&k, &current, &old["after"], &old["original"], false)?
+            transition(&k, &current, &old["after"], &old["original"], false, old)?
         } else {
             rows.get(&k).map_or(&current, |r| &r["original"]).clone()
         };
@@ -370,18 +420,16 @@ fn switch_files(
         // Preserve edits to other XFConf and LXQt session keys when re-applying.
         let previous = if acquiring {
             desired(entry, home, bin, &original, false)?
-        } else if matches!(entry.name, SESSION | crate::xfconf::FILE) {
+        } else if matches!(entry.name, SESSION | crate::xfconf::FILE | KEYS) {
             rows.get(&k).map_or(&current, |r| &r["after"]).clone()
         } else {
             current.clone()
         };
-        let dest = transition(&k, &current, &previous, &target, workspace)?;
+        let row = json!({"original":original,"previous":previous,"after":target});
+        let dest = transition(&k, &current, &previous, &target, workspace, &row)?;
         changed |= current != dest;
         println!("{} {k}", if current == dest { "Keep" } else { "Register" });
-        rows.insert(
-            k,
-            json!({"original":original,"previous":previous,"after":target}),
-        );
+        rows.insert(k, row);
     }
     if op == "plan" || (!changed && !j.is_null()) {
         return Ok(());

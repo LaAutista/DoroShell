@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+A fresh CachyOS install offers Gamer Essentials once. The optional apps stay installed when DoroShell is removed.
+
+DoroShell Settings is now a Windows 7 style Control Panel drawn in the current theme. It has categories with icons, back and forward, and search. The Appearance and Personalization page has theme tiles, a preview that grows with the chosen scale, the scaling sizes and a "Use dark theme for all applications" switch. OK, Cancel and Apply change only what you changed.
+
+Applications are dark by default. GTK 3 and 4, Qt and KDE programs, and programs that ask the desktop portal (Electron, Flatpak, Qt 6 with the portal theme) all get the dark appearance. Heretic always uses it; for the other themes it can be switched off in Settings. Restoring the previous theme gives back your own GTK settings and colour scheme, and keeps changes you made yourself in the meantime.
+
+Heretic is blood red: deep red title bars, crimson highlights and near-black surfaces, with no pink or blue left. It is the same across the theme, Start and the Wi-Fi window. Active title bars in every theme have a glass gloss.
+
+Title bars and their font are brought to the saved UI scale at every login.
+
+Desktop folders, mounted drives and Super+E open in the preferred file manager. The desktop uses Dolphin when available and retains a personally selected file manager.
+
 RC2 upgrades now install missing `doroshell-update` and `doroshell-remove` commands. Previously migrated accounts get them on their next update. The updater follows the installed release channel, and personal commands at either path are preserved.
 
 Click the red × beside a window in a taskbar group to close just that window. The application can still ask you to save your work.

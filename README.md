@@ -14,6 +14,8 @@ Run this from your normal user account on an Arch-based LXQt/X11 desktop. DoroSh
 bash -c 'f=$(mktemp) || exit 1; trap '\''rm -f -- "$f"'\'' EXIT; curl -fsSL https://raw.githubusercontent.com/LaAutista/DoroShell/main/bootstrap.sh -o "$f" && bash "$f" --apply'
 ```
 
+On a fresh CachyOS install in a terminal, you can also choose **Gamer Essentials**. Press Enter to skip it, or type `y` for OBS Studio, Steam, Discord, Signal, Stremio, Flatpak and Flathub. Steam needs an enabled multilib repository. Stremio uses Flathub if your repositories do not carry it. Updates remember your answer, and removing DoroShell leaves these apps installed.
+
 To update, run the same command again. It also upgrades 0.3.0-rc.2 and older installations, adding Rust and Xfwm4.
 
 The installation command also recognises an RC2 installation and migrates the launcher files it owns. Saved pins, recent programs and personal settings stay in the account. If migration reports an edited launcher or an unfinished RC2 transaction, it names the conflict. [RC2 migration and undo](native/migration/README.md)
@@ -28,7 +30,7 @@ For a smaller installation, add `--modules menu` to install Start by itself. To 
 - **Wi-Fi & Network** opens from Start or the taskbar. To join a phone hotspot, turn the hotspot on, choose its name under Available Wi-Fi, then click Connect.
 - **Mouse and Touchpad** combines pointer settings and the acceleration switch. On a fresh installation, supported mice use a flat acceleration profile by default.
 - **Display preferences** (right-click the desktop, Desktop Preferences, Advanced) offers refresh-rate selection with a confirmation countdown, NVIDIA VSync, and a **Scale** setting that makes text and controls larger everywhere. Choices you keep are saved and applied again at every login. **Print** freezes the screen for selection, annotation, redaction, saving or copying.
-- **Dolphin** uses Ark’s archive actions. **DoroShell Settings** provides theme, cursor, Start preferences and links to the native desktop tools.
+- **Super+E** opens your home folder. Desktop folders and removable drives use your chosen file manager. New installs prefer Dolphin when available and fall back to PCManFM-Qt. Dolphin uses Ark’s archive actions. **DoroShell Settings** provides theme, cursor, Start preferences and links to the native desktop tools.
 
 ## Recovery and removal
 

@@ -578,6 +578,108 @@ fn edit_old_rc(current: &str, from: &str, to: &str) -> Result<String> {
     }
     Ok(out)
 }
+// Only the Print and Start groups can belong to this receipt. Other owners
+// (including the file manager) may have changed the same LXQt file since.
+fn shortcut_group<'a>(text: &'a str, key: &str) -> Result<Option<(usize, &'a str)>> {
+    let lines: Vec<_> = text.split_inclusive('\n').collect();
+    let mut group = None;
+    for (start, end, name) in sections(&lines)? {
+        let name = decode(&name);
+        if !name
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .eq_ignore_ascii_case(key)
+        {
+            continue;
+        }
+        if group.is_some() {
+            return Err(format!("Ambiguous LXQt shortcut: {key}").into());
+        }
+        let pos: usize = lines[..start].iter().map(|l| l.len()).sum();
+        let size: usize = lines[start..end].iter().map(|l| l.len()).sum();
+        group = Some((pos, text[pos..pos + size].trim_end_matches(['\r', '\n'])));
+    }
+    Ok(group)
+}
+fn same_shortcut(a: Option<&str>, b: Option<&str>) -> bool {
+    if a == b {
+        return true;
+    }
+    let (Some(a), Some(b)) = (a, b) else {
+        return false;
+    };
+    // lxqt-globalkeysd renumbers sections and QSettings drops optional quotes around
+    // single Exec values. Quotes protecting a comma in a QStringList are significant.
+    fn command(line: &str) -> Option<&str> {
+        let raw = line.strip_prefix("Exec=")?;
+        if let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+            if !inner.contains([',', ';', '=', '"', '\\']) && inner.trim() == inner {
+                return Some(inner);
+            }
+        }
+        Some(raw)
+    }
+    let same = |left: &&str, right: &&str| {
+        left == right || command(left).is_some_and(|v| command(right) == Some(v))
+    };
+    let left: Vec<_> = a.lines().skip(1).collect();
+    let right: Vec<_> = b.lines().skip(1).collect();
+    left.len() == right.len() && left.iter().zip(&right).all(|(l, r)| same(l, r))
+}
+fn transition_shortcuts(
+    current: &str,
+    from: &str,
+    to: &str,
+    original: &str,
+    installed: &str,
+) -> Result<String> {
+    let mut result = current.to_owned();
+    for (key, label) in [
+        ("Print", "Comment=DoroShell screenshot"),
+        ("Alt+F1", "Comment=DoroShell Start"),
+    ] {
+        let registered = shortcut_group(installed, key)?.map(|(_, s)| s);
+        if !registered.is_some_and(|s| s.lines().any(|line| line == label))
+            || same_shortcut(registered, shortcut_group(original, key)?.map(|(_, s)| s))
+        {
+            continue;
+        }
+        let source = shortcut_group(from, key)?.map(|(_, s)| s);
+        let target = shortcut_group(to, key)?.map(|(_, s)| s);
+        let actual = shortcut_group(&result, key)?;
+        if same_shortcut(actual.map(|(_, s)| s), target) {
+            continue;
+        }
+        if !same_shortcut(actual.map(|(_, s)| s), source) {
+            return Err(format!("LXQt {key} shortcut changed elsewhere").into());
+        }
+        if let Some((offset, block)) = actual {
+            if let Some(target) = target {
+                // Keep the current numeric ID assigned by the daemon.
+                let body = block.find(']').unwrap() + 1;
+                result.replace_range(
+                    offset + body..offset + block.len(),
+                    &target[target.find(']').unwrap() + 1..],
+                );
+            } else {
+                result.replace_range(offset..offset + block.len(), "");
+            }
+        } else if let Some(block) = target {
+            let nl = if result.contains("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            if !result.is_empty() && !result.ends_with('\n') {
+                result.push_str(nl);
+            }
+            result.push_str(block);
+            result.push_str(nl);
+        }
+    }
+    Ok(result)
+}
 /// Personal changes to a different setting may be made by xfconfd, LXQt or another module.
 pub fn transition(
     key: &str,
@@ -585,6 +687,7 @@ pub fn transition(
     from: &Value,
     to: &Value,
     workspace: bool,
+    row: &Value,
 ) -> Result<Value> {
     if current == to || current == from {
         return Ok(to.clone());
@@ -603,7 +706,7 @@ pub fn transition(
             current["mode"].as_u64().unwrap() as u32,
         ));
     }
-    if matches!(key, SESSION | xfconf::FILE)
+    if matches!(key, SESSION | xfconf::FILE | KEYS)
         && current["exists"] == true
         && (current["mode"] == from["mode"] || current["mode"] == to["mode"] || from == &absent())
     {
@@ -611,7 +714,15 @@ pub fn transition(
         let from = snapshot_text(from)?;
         let to = snapshot_text(to)?;
         let mut patched = c.clone();
-        if key == SESSION {
+        if key == KEYS {
+            patched = transition_shortcuts(
+                &c,
+                &from,
+                &to,
+                &snapshot_text(&row["original"])?,
+                &snapshot_text(&row["after"])?,
+            )?;
+        } else if key == SESSION {
             let value = session_value(&c, "General", "window_manager")?;
             let target = session_value(&to, "General", "window_manager")?;
             if value != target && value != session_value(&from, "General", "window_manager")? {

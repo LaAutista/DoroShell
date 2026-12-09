@@ -52,7 +52,9 @@ fn main() {
     }
     let base = std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)).unwrap_or_default();
     let available = COMPONENTS.iter().zip(&args).all(|(name, hash)| healthy(&base.join(name), hash));
-    if hook {
+    if hook && Command::new("/usr/bin/xdg-mime").args(["query", "default", "inode/directory"])
+        .output().is_ok_and(|out| out.status.success() && out.stdout.trim_ascii() == b"org.kde.dolphin.desktop")
+    {
         let _ = Command::new("/usr/bin/systemctl").args(["--user", "start", "plasma-dolphin.service"]).status();
     }
     if available && Command::new(base.join(COMPONENTS[0])).args(["--desktop", "--profile=lxqt"]).status().is_ok_and(|status| status.success()) {

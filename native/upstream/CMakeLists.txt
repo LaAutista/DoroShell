@@ -22,7 +22,7 @@ set(patchdir "${PROJECT_SOURCE_DIR}/panel/patches")
 file(GLOB patches CONFIGURE_DEPENDS "${patchdir}/*.patch")
 list(SORT patches)
 list(LENGTH patches count)
-if(NOT count EQUAL 18)
+if(NOT count EQUAL 19)
     message(FATAL_ERROR "Review the panel patch inventory before building")
 endif()
 set(patch_key "")
@@ -64,7 +64,7 @@ function(doro_upstream_app kind repo revision target bindir helper)
         file(GLOB inputs CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/wallpaper/*.h" "${PROJECT_SOURCE_DIR}/wallpaper/*.cpp")
         list(APPEND inputs "${PROJECT_SOURCE_DIR}/wallpaper/desktop-video.patch" "${PROJECT_SOURCE_DIR}/display/dorodisplaycontrols.h"
             "${PROJECT_SOURCE_DIR}/display/pcmanfm-advanced.patch" "${PROJECT_SOURCE_DIR}/native/display/desktop-helper.patch"
-            "${CMAKE_CURRENT_SOURCE_DIR}/wallpaper-preferences.patch")
+            "${CMAKE_CURRENT_SOURCE_DIR}/wallpaper-preferences.patch" "${CMAKE_CURRENT_SOURCE_DIR}/desktop-folders.patch")
     endif()
     ExternalProject_Add(doroshell-${kind}-build
         GIT_REPOSITORY "https://github.com/lxqt/${repo}.git" GIT_TAG ${revision}

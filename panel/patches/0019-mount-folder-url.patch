@@ -1,0 +1,12 @@
+diff --git a/plugin-mount/menudiskitem.cpp b/plugin-mount/menudiskitem.cpp
+--- a/plugin-mount/menudiskitem.cpp
++++ b/plugin-mount/menudiskitem.cpp
+@@ -150,7 +150,7 @@ void MenuDiskItem::onMounted(Solid::ErrorType error, QVariant resultData, const Q
+         mDiskButtonClicked = false;
+ 
+         if (Solid::NoError == error)
+-            QDesktopServices::openUrl(QUrl(mDevice.as<Solid::StorageAccess>()->filePath()));
++            QDesktopServices::openUrl(QUrl::fromLocalFile(mDevice.as<Solid::StorageAccess>()->filePath()));
+         else
+         {
+             QString errorMsg = tr("Mounting of <b><nobr>\"%1\"</nobr></b> failed: %2");

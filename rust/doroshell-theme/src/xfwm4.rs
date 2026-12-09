@@ -61,14 +61,15 @@ pub fn pixmaps(p: &Palette, scale: f32) -> Vec<(String, Vec<u8>)> {
     let (window, selection, base) = (c("window"), c("selection"), c("base"));
     let border = |active: bool| if active { c("accent") } else { c("edge") };
     let fill = |active: bool| if active { selection } else { window };
-    // Active titles run window -> selection like the former Openbox gradient; inactive ones are flat.
+    let mix = |a: Rgb, b: Rgb, t: f32| [0, 1, 2].map(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8);
+    // Active titles are Aero-style glass: a lit upper half over the selection colour, deepening below.
+    let (lit, deep) = (mix(selection, [255; 3], 0.22), mix(selection, [0; 3], 0.22));
     let title = |active: bool, y: usize| {
         if y == 0 {
             border(active)
         } else if active {
-            let t = (y - 1) as u32;
-            let n = (title_h - 2) as u32;
-            [0, 1, 2].map(|i| ((window[i] as u32 * (n - t) + selection[i] as u32 * t + n / 2) / n) as u8)
+            let t = (y - 1) as f32 / (title_h - 2).max(1) as f32;
+            if t < 0.5 { mix(lit, selection, t * 2.0) } else { mix(selection, deep, t * 2.0 - 1.0) }
         } else {
             window
         }

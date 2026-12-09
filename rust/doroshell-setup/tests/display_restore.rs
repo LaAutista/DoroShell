@@ -284,3 +284,50 @@ exit 1
     assert_eq!(fs::read(h.home.join("driver"))?, b"0\n");
     h.prefs()
 }
+
+#[test]
+#[ignore = "set DOROSHELL_TEST_MODULES to the compiled doroshell-modules"]
+fn fresh_and_migrated_desktops_register_and_release_folder_defaults() -> Result<()> {
+    for migrated in [false, true] {
+        let h = Fx::new()?;
+        let modules = env::var_os("DOROSHELL_TEST_MODULES").ok_or("Set DOROSHELL_TEST_MODULES")?;
+        fs::copy(modules, h.bin.join("doroshell-modules"))?;
+        let register = |verb: &str| -> Result<()> {
+            if migrated {
+                doroshell_setup::cli::migration_registration(
+                    &h.home,
+                    &h.bin,
+                    "display-restore",
+                    verb,
+                )
+            } else {
+                h.setup(&["--desktop", &format!("--{verb}")], true)
+            }
+        };
+        let mime = h.home.join(".config/mimeapps.list");
+        let keys = h.home.join(".config/lxqt/globalkeyshortcuts.conf");
+        let saved_keys = b"[Print.8]\nEnabled=true\nExec=screengrab, -f\n";
+        atomic(&keys, saved_keys, 0o640)?;
+        // Start with an existing desktop receipt on the migrated leg to test repair on update.
+        if migrated {
+            register("apply")?;
+            assert!(!mime.exists());
+        }
+        fs::write(h.bin.join("../.doroshell-folder-defaults-v1"), b"1\n")?;
+        register("plan")?;
+        assert!(!mime.exists());
+        register("apply")?;
+        register("recover")?;
+        register("apply")?;
+        assert!(fs::read_to_string(&mime)?
+            .contains("inode/directory=org.kde.dolphin.desktop;pcmanfm-qt.desktop;"));
+        assert_eq!(
+            fs::read_to_string(&keys)?.matches("[Meta%2BE.1]").count(),
+            1
+        );
+        register("undo")?;
+        assert!(!mime.exists());
+        assert_eq!(read(&keys)?, present(saved_keys, 0o640));
+    }
+    Ok(())
+}

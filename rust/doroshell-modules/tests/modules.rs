@@ -17,6 +17,9 @@ const MIME: &str = ".config/mimeapps.list";
 const LX_MIME: &str = ".config/lxqt-mimeapps.list";
 const KEYS: &str = ".config/lxqt/globalkeyshortcuts.conf";
 const GLASS: &str = ".config/doroshell/wallpaper-glass.json";
+const FOLDER: &str = "file-manager";
+const FOLDER_LIST: &str = "org.kde.dolphin.desktop;pcmanfm-qt.desktop;";
+const STOCK_FILES_KEY: &str = "[Control%2BAlt%2BE.6]\nComment=PCManFM-Qt\nEnabled=true\nExec=pcmanfm-qt\n";
 struct Home {
     _dir: TempDir,
     home: PathBuf,
@@ -57,6 +60,7 @@ impl Home {
             .arg(&self.home)
             .env("HOME", &self.home)
             .env("XDG_CONFIG_DIRS", &self.xdg)
+            .env("XDG_CURRENT_DESKTOP", "LXQt:Fixture")
             .env_remove("DISPLAY")
             .env_remove("DBUS_SESSION_BUS_ADDRESS")
             .output()
@@ -99,6 +103,221 @@ impl Home {
 }
 fn wm(count: u32) -> String {
     format!("<channel name=\"xfwm4\" version=\"1.0\"><property name=\"general\" type=\"empty\"><property name=\"workspace_count\" type=\"int\" value=\"{count}\"/><property name=\"use_compositing\" type=\"bool\" value=\"false\"/></property></channel>\n")
+}
+#[test]
+fn file_manager_default_falls_back_through_gio_and_recovers_exactly() {
+    let mut h = Home::new();
+    let home = h.home.with_file_name("My home, 100% \"東京\" #");
+    fs::rename(&h.home, &home).unwrap();
+    h.home = home;
+    files::atomic(&h.xdg.join("lxqt/globalkeyshortcuts.conf"), STOCK_FILES_KEY.as_bytes(), 0o644).unwrap();
+    let apply = ["--apply", "--claim", "desktop"];
+    h.ok(FOLDER, &["--plan", "--claim", "desktop"]);
+    assert!(!h.home.join(KEYS).exists());
+    assert!(!h.home.join(R).exists());
+    h.ok(FOLDER, &apply);
+    let mut journal = h.record(FOLDER);
+    assert!(h.text(MIME).contains(FOLDER_LIST));
+    assert!(!h.home.join(LX_MIME).exists());
+    let commands = h.text(KEYS);
+    assert!(commands.contains("[Meta%2BE.1]"));
+    assert_eq!(commands.matches("Exec=gio, open, file:///").count(), 2);
+    assert!(commands.contains("My%20home%2C%20100%25%20%22%E6%9D%B1%E4%BA%AC%22%20%23"));
+    let entry = "[Desktop Entry]\nType=Application\nName=Test\nExec=/usr/bin/true %U\nMimeType=inode/directory;\n";
+    let apps = h.home.join(".local/share/applications");
+    fs::create_dir_all(&apps).unwrap();
+    for id in ["pcmanfm-qt.desktop", "org.kde.dolphin.desktop"] {
+        fs::write(apps.join(id), entry).unwrap();
+        let query = Command::new("gio").args(["mime", "inode/directory"])
+            .env("HOME", &h.home).env("XDG_CONFIG_HOME", h.home.join(".config"))
+            .env("XDG_CONFIG_DIRS", &h.xdg).env("XDG_CURRENT_DESKTOP", "LXQt")
+            .env("XDG_DATA_HOME", h.home.join(".local/share")).env("XDG_DATA_DIRS", &h.xdg)
+            .env("LC_ALL", "C").env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
+            .output().unwrap();
+        assert!(query.status.success());
+        assert!(String::from_utf8_lossy(&query.stdout).lines().next().unwrap().ends_with(id));
+    }
+    journal["phase"] = json!("applying");
+    h.save_record(FOLDER, &journal);
+    files::write(&h.home.join(KEYS), &journal["files"][KEYS]["from"]).unwrap();
+    h.ok(FOLDER, &["--recover", "--claim", "desktop"]);
+    assert_eq!(h.text(KEYS), commands);
+    h.ok(FOLDER, &apply);
+    h.ok(FOLDER, &["--undo", "--claim", "desktop"]);
+    assert!(!h.home.join(KEYS).exists() && !h.home.join(MIME).exists());
+}
+
+#[test]
+fn file_manager_leaves_personal_defaults_and_keys_alone() {
+    let user = "[Default Applications]\ninode/directory=org.example.Files.desktop;\n";
+    for (i, name) in [
+        MIME, LX_MIME, ".local/share/applications/mimeapps.list",
+        ".local/share/applications/lxqt-mimeapps.list", ".local/share/applications/defaults.list",
+        ".config/fixture-mimeapps.list", ".local/share/applications/fixture-mimeapps.list",
+        ".local/state/doroshell/dolphin.json", ".local/state/doroshell-native/modules/dolphin.json",
+    ].into_iter().enumerate() {
+        let h = Home::new();
+        let binding = ["Meta%2BE.14", "Super+E.1", "meta%2be.73"][i % 3];
+        let (enabled, command) = if i % 2 == 0 { ("false", "pcmanfm-qt") } else { ("true", "personal") };
+        let keys = format!(
+            "[{binding}]\nExec=my-files\nEnabled=false\n\n[Control%2BAlt%2BE.6]\nEnabled={enabled}\nExec={command}\n"
+        );
+        h.set(KEYS, &keys, 0o640);
+        h.set(name, if name.ends_with(".json") { "{}" } else { user }, 0o640);
+        let before = h.state(MIME);
+        for mode in ["--apply", "--apply", "--undo"] {
+            h.ok(FOLDER, &[mode, "--claim", "desktop"]);
+            assert_eq!(h.state(MIME), before, "{name}");
+            assert_eq!(h.text(KEYS), keys, "{name}");
+        }
+    }
+}
+
+#[test]
+fn file_manager_undo_preserves_later_choices_and_unrelated_settings() {
+    let h = Home::new();
+    h.set(KEYS, STOCK_FILES_KEY, 0o640);
+    h.ok(FOLDER, &["--apply"]);
+    let stock_end = h.text(KEYS).find("[Meta%2BE.1]").unwrap();
+    let own = "[Meta%2BE.1]\nExec=my-files\nEnabled=false\nComment=My files\n";
+    h.set(KEYS, &(h.text(KEYS)[..stock_end].to_owned() + own), 0o640);
+    let custom = "[Default Applications]\ninode/directory=my-files.desktop;\n";
+    h.set(MIME, custom, 0o644);
+    h.ok(FOLDER, &["--apply"]);
+    h.ok(FOLDER, &["--undo"]);
+    assert_eq!(h.text(MIME), custom);
+    assert_eq!(h.text(KEYS), format!("{STOCK_FILES_KEY}\n{own}"));
+
+    let h = Home::new();
+    h.set(KEYS, STOCK_FILES_KEY, 0o640);
+    h.ok(FOLDER, &["--apply"]);
+    h.set(KEYS, &(h.text(KEYS) + "[Personal.71]\nExec=mine\n"), 0o640);
+    h.set(MIME, &(h.text(MIME) + "text/plain=kate.desktop;\n"), 0o644);
+    h.ok(FOLDER, &["--undo"]);
+    assert_eq!(h.text(KEYS), format!("{STOCK_FILES_KEY}[Personal.71]\nExec=mine\n"));
+    assert_eq!(h.text(MIME), "[Default Applications]\ntext/plain=kate.desktop;\n");
+    assert_eq!(h.state(MIME)["mode"], 0o644);
+}
+
+#[test]
+fn file_manager_and_explicit_dolphin_restore_their_own_layers() {
+    for first in [FOLDER, "dolphin"] {
+        let h = Home::new();
+        let second = if first == FOLDER { "dolphin" } else { FOLDER };
+        h.ok(first, &["--apply"]);
+        let (generic, lxqt) = (h.state(MIME), h.state(LX_MIME));
+        h.ok(second, &["--apply"]);
+        assert!(h.text(MIME).contains("inode/directory=org.kde.dolphin.desktop;\n"));
+        h.ok(FOLDER, &["--apply"]);
+        h.ok(second, &["--undo"]);
+        assert_eq!((h.state(MIME), h.state(LX_MIME)), (generic, lxqt));
+        h.ok(first, &["--undo"]);
+        assert!(!h.home.join(MIME).exists() && !h.home.join(LX_MIME).exists());
+    }
+}
+
+#[test]
+#[ignore = "requires Xvfb, lxqt-globalkeysd and xdotool; uses a private display, bus and home"]
+fn real_file_manager_shortcuts_open_the_home_in_its_selected_handler() {
+    let mut h = Home::new();
+    let home = h.home.with_file_name("Home, 100% # 東京");
+    fs::rename(&h.home, &home).unwrap();
+    h.home = home;
+    h.set(KEYS, STOCK_FILES_KEY, 0o600);
+    h.ok(FOLDER, &["--apply", "--claim", "desktop"]);
+    for (id, file) in [
+        ("pcmanfm-qt", ".local/share/applications/pcmanfm-qt.desktop"),
+        ("dolphin", "dolphin-entry"),
+    ] {
+        let browser = h.bin.join(id);
+        files::atomic(&browser, b"#!/bin/sh\nprintf '%s\\n%s' \"${0##*/}\" \"$1\" >\"$HOME/opened\"\n", 0o755).unwrap();
+        let entry = format!("[Desktop Entry]\nType=Application\nName={id}\nExec={} %f\nMimeType=inode/directory;\n", browser.display());
+        h.set(file, &entry, 0o600);
+    }
+    symlink("/usr/share/mime", h.xdg.join("mime")).unwrap();
+    let runtime = h._dir.path().join("runtime");
+    fs::create_dir(&runtime).unwrap();
+    fs::set_permissions(&runtime, fs::Permissions::from_mode(0o700)).unwrap();
+    let child = Command::new("dbus-run-session")
+        .args(["--", "xvfb-run", "-a", "-e", "/dev/stderr", "-s", "-screen 0 800x600x24 -extension GLX", "sh", "-eu", "-c", r#"
+            lxqt-globalkeysd >"$HOME/daemon.log" 2>&1 &
+            daemon=$!
+            trap 'kill "$daemon" 2>/dev/null || true; wait "$daemon" || true' EXIT
+            check_open() {
+                expected=$1
+                for delay in $(seq 1 40); do
+                    if test -s "$HOME/opened"; then
+                        test "$(cat "$HOME/opened")" = "$(printf '%s\n%s' "$expected" "$HOME")" || { cat "$HOME/opened"; exit 1; }
+                        rm "$HOME/opened"
+                        return
+                    fi
+                    sleep .1
+                done
+                echo "Folder did not open with $expected"; exit 1
+            }
+            xdg-open "$HOME"
+            check_open pcmanfm-qt
+            mv "$HOME/dolphin-entry" "$HOME/.local/share/applications/org.kde.dolphin.desktop"
+            xdg-open "$HOME"
+            check_open dolphin
+            for chord in Super_L+e ctrl+alt+e; do
+                rm -f "$HOME/opened"
+                attempts=0
+                until test -e "$HOME/opened"; do
+                    kill -0 "$daemon" || { cat "$HOME/daemon.log"; exit 1; }
+                    xdotool key --clearmodifiers "$chord"
+                    sleep .1
+                    attempts=$((attempts+1))
+                    if test "$attempts" -ge 40; then cat "$HOME/daemon.log"; exit 1; fi
+                done
+                check_open dolphin
+            done
+        "#])
+        .env_remove("DISPLAY").env_remove("XAUTHORITY")
+        .env_remove("DBUS_SESSION_BUS_ADDRESS").env_remove("DBUS_STARTER_ADDRESS")
+        .env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/dev/null")
+        .env("QT_QPA_PLATFORM", "xcb").env("XDG_CURRENT_DESKTOP", "LXQt")
+        .env("HOME", &h.home).env("XDG_CONFIG_HOME", h.home.join(".config"))
+        .env("XDG_CONFIG_DIRS", &h.xdg).env("XDG_DATA_HOME", h.home.join(".local/share"))
+        .env("XDG_DATA_DIRS", &h.xdg).env("XDG_RUNTIME_DIR", runtime)
+        .output().unwrap();
+    assert!(
+        child.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr)
+    );
+    let daemon_keys = h.text(KEYS);
+    h.ok(FOLDER, &["--undo"]);
+    let restored = h.text(KEYS);
+    assert!(!restored.contains("gio, open"), "before rollback:\n{daemon_keys}\nafter rollback:\n{restored}");
+    assert!(restored.contains("Exec=pcmanfm-qt") && !restored.contains("Meta%2BE."));
+}
+
+#[test]
+fn file_manager_leaves_dotfile_manager_links_and_their_targets_intact() {
+    let h = Home::new();
+    h.set(MIME, "[Default Applications]\ninode/directory=mine.desktop;\n", 0o640);
+    let target = h._dir.path().join("mimeapps.list");
+    fs::rename(h.home.join(MIME), &target).unwrap();
+    symlink(&target, h.home.join(MIME)).unwrap();
+    h.ok(FOLDER, &["--apply"]);
+    assert!(h.text(KEYS).contains("Meta%2BE"));
+    assert_eq!(h.record(FOLDER)["files"].get(MIME), None);
+    h.ok(FOLDER, &["--undo"]);
+    assert_eq!(fs::read_link(h.home.join(MIME)).unwrap(), target);
+    assert_eq!(h.text(MIME), "[Default Applications]\ninode/directory=mine.desktop;\n");
+
+    let h = Home::new();
+    h.ok(FOLDER, &["--apply"]);
+    let target = h._dir.path().join("personal-keys");
+    fs::write(&target, "[Meta%2BE.91]\nExec=mine\n").unwrap();
+    fs::remove_file(h.home.join(KEYS)).unwrap();
+    symlink(&target, h.home.join(KEYS)).unwrap();
+    h.ok(FOLDER, &["--apply"]);
+    h.ok(FOLDER, &["--undo"]);
+    assert_eq!(fs::read_link(h.home.join(KEYS)).unwrap(), target);
+    assert_eq!(h.text(KEYS), "[Meta%2BE.91]\nExec=mine\n");
 }
 #[test]
 fn xfwm_only_claims_restoration_and_rebase() {

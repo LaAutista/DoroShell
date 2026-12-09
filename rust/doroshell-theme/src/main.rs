@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+mod appearance;
 mod edits;
 mod palette;
 #[cfg(test)]
@@ -24,8 +25,24 @@ fn run(args: &[&str]) -> Res<Option<String>> {
         transaction::layout(&home, std::env::var("XDG_CONFIG_HOME").ok().as_deref())?;
         Ok(home)
     };
+    // "--apply PRESET --apps MODE": save the application appearance, then apply once.
+    let args = match args {
+        ["--apply", _, "--apps", mode @ ("dark" | "light")] => {
+            appearance::choose(&home()?, *mode == "dark")?;
+            &args[..2]
+        }
+        _ => args,
+    };
     Ok(Some(match args {
         ["--list"] => palette::PRESETS.join("\n"),
+        ["--palettes"] => {
+            let mut all = serde_json::Map::new();
+            for preset in palette::PRESETS {
+                let roles = palette::palette(preset)?.into_iter().filter(|(role, _)| !role.ends_with("RGB"));
+                all.insert(preset.into(), roles.map(|(role, colour)| (role, serde_json::Value::String(colour))).collect());
+            }
+            serde_json::Value::Object(all).to_string()
+        }
         ["--status"] => transaction::status(&home()?)?.to_string(),
         ["--generate", preset, destination] => {
             palette::generate(preset, destination)?;
@@ -34,10 +51,33 @@ fn run(args: &[&str]) -> Res<Option<String>> {
         ["--plan" | "--apply" | "--restore", ..] if args.len() == if args[0] == "--restore" { 1 } else { 2 } => {
             let h = home()?;
             let (preview, restore) = (args[0] == "--plan", args[0] == "--restore");
-            let out = transaction::change(&h, args.get(1).copied().unwrap_or("windows"), preview, restore, &transaction::Xfconf(h.clone()))?;
+            let preset = args.get(1).copied().unwrap_or("windows");
+            let mut out = transaction::change(&h, preset, preview, restore, &transaction::Xfconf(h.clone()))?;
             if !preview && out.iter().any(|name| name.contains("panel-theme")) {
                 transaction::restart_panel(&h);
             }
+            if !preview {
+                // Heretic is a dark desktop whatever the application preference says.
+                let dark = !restore && (preset == "heretic" || appearance::dark_apps(&h));
+                out.extend(appearance::sync(&h, dark, &appearance::GSettings(h.clone()))?);
+            }
+            out.join("\n")
+        }
+        ["--apps", mode @ ("dark" | "light")] => {
+            let h = home()?;
+            appearance::choose(&h, *mode == "dark")?;
+            let status = transaction::status(&h)?;
+            let managed = status["managed"] == true && status["pending"] == false;
+            let preset = status["preset"].as_str().unwrap_or("windows").to_string();
+            let mut out = Vec::new();
+            if managed {
+                out = transaction::change(&h, &preset, false, false, &transaction::Xfconf(h.clone()))?;
+                if out.iter().any(|name| name.contains("panel-theme")) {
+                    transaction::restart_panel(&h);
+                }
+            }
+            let dark = *mode == "dark" || (managed && preset == "heretic");
+            out.extend(appearance::sync(&h, dark, &appearance::GSettings(h.clone()))?);
             out.join("\n")
         }
         _ => return Ok(None),
@@ -55,7 +95,7 @@ fn main() {
             0
         }
         Ok(None) => {
-            eprintln!("Use --list, --status, --plan PRESET, --apply PRESET, --restore or --generate PRESET NEW_DIRECTORY.");
+            eprintln!("Use --list, --palettes, --status, --plan PRESET, --apply PRESET [--apps dark|light], --restore, --apps dark|light or --generate PRESET NEW_DIRECTORY.");
             2
         }
         Err(e) => {

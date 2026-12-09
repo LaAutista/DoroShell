@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 mod edit;
+mod folders;
 mod options;
 mod workspace_live;
 use doroshell_setup::files::{self, absent, bytes, path, read, read_limit, write, Lock, Result};
@@ -202,9 +203,10 @@ fn load(f: &Path, m: &str) -> Result<Option<Value>> {
             Some("applying" | "installed" | "undoing" | "suspending" | "suspended" | "resuming")
         )
         || !j["options"].is_object()
+        || (m == "file-manager" && !j["options"]["directory_default"].is_boolean())
         || !j["claim"].is_string()
-        || entries.len() != expected.len()
-        || !expected.iter().all(|n| entries.contains_key(*n))
+        || (m != "file-manager" && entries.len() != expected.len())
+        || !entries.keys().all(|n| expected.contains(&n.as_str()))
     {
         return Err("Invalid optional-module receipt".into());
     }
@@ -404,9 +406,31 @@ fn apply(r: &Request, f: &Path, j: &Value, action: &str, as_openbox: bool) -> Re
         }
     }
     let previous = if resume { &Value::Null } else { &j["files"] };
+    if m == "file-manager" && !undo && !previous.is_null() {
+        // Desktop defaults are seeded once. Later edits belong to the user.
+        return Ok(());
+    }
+    let mut opts = if j.is_null() {
+        json!({"size":"medium","style":"icons","replace":false})
+    } else {
+        j["options"].clone()
+    };
+    for (k, v) in r.input.as_object().unwrap() {
+        opts[k] = v.clone();
+    }
+    if m == "file-manager" && j.is_null() {
+        opts["directory_default"] = json!(!folders::has_directory_choice(home)?);
+    }
     let mut records = json!({});
     let mut base = Data::new();
     for &n in paths(m, as_openbox) {
+        if m == "file-manager"
+            && (folders::personal_link(home, n)
+                || (n == options::MIME && opts["directory_default"] != true)
+                || (!previous.is_null() && previous.get(n).is_none()))
+        {
+            continue;
+        }
         let s = read(&path(home, n)?)?;
         let p = previous.get(n);
         let rebased = if resume && n == doroshell_setup::xfconf::FILE {
@@ -423,14 +447,6 @@ fn apply(r: &Request, f: &Path, j: &Value, action: &str, as_openbox: bool) -> Re
         base.insert(n, data(&inherited)?);
         records[n] = json!({"original":original,"effective":inherited,"from":s});
     }
-    let mut opts = if j.is_null() {
-        json!({"size":"medium","style":"icons","replace":false})
-    } else {
-        j["options"].clone()
-    };
-    for (k, v) in r.input.as_object().unwrap() {
-        opts[k] = v.clone();
-    }
     let bin = env::current_exe()?;
     let bin = bin.parent().ok_or("Missing binary directory")?;
     for (k, n) in [
@@ -438,6 +454,9 @@ fn apply(r: &Request, f: &Path, j: &Value, action: &str, as_openbox: bool) -> Re
         ("clipboard", "doroshell-clipboard"),
         ("modules", "doroshell-modules"),
     ] {
+        if m == "file-manager" {
+            break;
+        }
         if k == "modules" && (m != "single-desktop" || as_openbox) {
             continue;
         }
@@ -482,6 +501,13 @@ fn apply(r: &Request, f: &Path, j: &Value, action: &str, as_openbox: bool) -> Re
     }
     let mut changed = false;
     for &n in paths(m, as_openbox) {
+        if !base.contains_key(n) {
+            continue;
+        }
+        if m == "file-manager" && !new.iter().any(|e| e.file == n) {
+            records.as_object_mut().unwrap().remove(n);
+            continue;
+        }
         let current = &records[n]["from"];
         let pristine = &base[n];
         let mut installed = pristine.clone();
@@ -492,16 +518,20 @@ fn apply(r: &Request, f: &Path, j: &Value, action: &str, as_openbox: bool) -> Re
         };
         for e in old.iter().filter(|e| e.file == n) {
             installed = e.set(installed, &e.desired)?;
-            if !previous.is_null() && e.get(actual.as_deref())? != e.desired {
+            if !previous.is_null() && m != "file-manager" && e.get(actual.as_deref())? != e.desired
+            {
                 return Err(format!("Personal edit to a managed setting: {n}").into());
             }
         }
         if !previous.is_null()
+            && m != "file-manager"
             && (current == &absent() || current["mode"] != previous[n]["installed"]["mode"])
         {
             return Err(format!("Managed file removed or permissions changed: {n}").into());
         }
-        let target = if undo && actual == installed {
+        let target = if m == "file-manager" && undo {
+            folders::restore(n, current, &previous[n], &new)?
+        } else if undo && actual == installed {
             records[n]["original"].clone()
         } else {
             for e in new.iter().filter(|e| e.file == n) {

@@ -233,6 +233,38 @@ fn session_keeps_custom_shortcuts_and_uses_native_tiling() {
     assert_eq!(fs::read(t.file(OLD)).unwrap(), old);
 }
 #[test]
+fn refresh_and_remove_shortcut_groups_preserve_the_file_manager_and_personal_bindings() {
+    let t = Sandbox::new();
+    put(&t.file(KEYS), BINDINGS.as_bytes(), 0o640);
+    t.call(&["--scope", "print-key", "--apply"], true);
+    t.call(&["--scope", "start-key", "--apply"], true);
+    let extra = "[Meta%2BE.1]\nExec=gio, open, file:///tmp/test\n\n[Meta%2BY.1]\nExec=my-app\n";
+    let extended = format!(
+        "{}\n{extra}",
+        t.contents(KEYS)
+            .replace("[Print.8]", "[Print.55]")
+            .replace("[Alt%2BF1.1]", "[Alt%2BF1.54]")
+    );
+    put(&t.file(KEYS), extended.as_bytes(), 0o640);
+    t.call(&["--scope", "print-key", "--apply"], true);
+    assert_eq!(t.contents(KEYS), extended);
+    let edited = extended.replace(
+        "Comment=DoroShell screenshot",
+        "Comment=Personal screenshot",
+    );
+    put(&t.file(KEYS), edited.as_bytes(), 0o640);
+    t.call(&["--scope", "print-key", "--undo"], false);
+    assert_eq!(t.contents(KEYS), edited);
+    put(&t.file(KEYS), extended.as_bytes(), 0o640);
+    t.call(&["--scope", "print-key", "--undo"], true);
+    t.call(&["--scope", "start-key", "--undo"], true);
+    let remaining = t.contents(KEYS);
+    assert!(remaining.contains("Exec=screengrab, -f"));
+    assert!(!remaining.contains("DoroShell Start"));
+    assert!(remaining.ends_with(extra));
+}
+
+#[test]
 fn workspace_property_merge_rejects_compositor_conflict_and_preserves_original_xml() {
     let t = Sandbox::new();
     let original = r#"<?xml version="1.0"?><channel name='xfwm4' version='1.0'><!-- original --><property name='general' type='empty'><property name='use_compositing' type='bool' value='true'/><property name='keyboard' type='string' value='special'/></property></channel>"#;

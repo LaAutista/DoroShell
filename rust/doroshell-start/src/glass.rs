@@ -98,7 +98,7 @@ impl Glass {
         let dark = self.palette == "heretic";
         let tint: [u32; 3] = match self.palette.as_str() {
             "polar" => [0xdc, 0xee, 0xf9],
-            "heretic" => [0x30, 0x2c, 0x30],
+            "heretic" => [0x3a, 0x06, 0x06],
             "spring" => [0xe6, 0xed, 0xd0],
             _ => [0xf4, 0xdc, 0xe9],
         };
@@ -126,7 +126,7 @@ impl Glass {
             }
         }
         let (panel, side) = match self.palette.as_str() {
-            "heretic" => (0xec222124, 0x87211c20),
+            "heretic" => (0xec1a1414, 0x8c8b0000),
             "polar" => (0xecf4fbff, 0x87244f73),
             "spring" => (0xecfffdf0, 0x873c5a30),
             _ => (0xecfff5fb_u32, 0x87773353_u32),

@@ -200,7 +200,7 @@ fn ours(name: &str) -> bool {
 }
 
 /// The DoroShell frame pixmaps are drawn at the saved scale, so the theme program draws them again.
-fn redraw_frame() -> Result<(), String> {
+pub fn redraw_frame() -> Result<(), String> {
     let theme = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("doroshell-theme");
     let status = Command::new(&theme).arg("--status").stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| format!("Cannot run {}: {e}", theme.display()))?;
     let status: Value = serde_json::from_slice(&status.stdout).unwrap_or_default();
@@ -229,7 +229,7 @@ pub fn title_font(base: &str, percent: i64) -> String {
 
 /// Xfwm4 titles use their own font setting. The font chosen at 100% is kept to return to; one changed
 /// elsewhere since DoroShell last set it becomes the new 100% choice.
-fn scale_title_font(percent: i64) -> Result<(), String> {
+pub fn scale_title_font(percent: i64) -> Result<(), String> {
     let current = title_property(&[]);
     if !ours("org.xfce.Xfconf") {
         return Ok(());

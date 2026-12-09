@@ -41,7 +41,7 @@ fn ini_value(text: &str, section: &str, key: &str) -> Option<String> {
 fn palette(name: &str) -> [u32; 5] {
     match name {
         "polar" => [0xf4fbff, 0xdceef9, 0x14324a, 0x7aa7c5, 0xa8d5f4],
-        "heretic" => [0x222124, 0x302c30, 0xf8eeee, 0xa65c68, 0x70323d],
+        "heretic" => [0x181818, 0x221a1a, 0xf2f2f2, 0x8b0000, 0xb91c1c],
         "spring" => [0xfffdf0, 0xe6edd0, 0x243b23, 0x849b64, 0xc0d89c],
         _ => [0xfff5fb, 0xf4dce9, 0x351329, 0xb9799e, 0xedafd2],
     }

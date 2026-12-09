@@ -40,37 +40,58 @@ pub fn upstream(bin: &Path, name: &str) -> Option<PathBuf> {
     (std::fs::canonicalize(&local).ok() != std::fs::canonicalize(Path::new("/usr/bin").join(name)).ok()).then_some(local)
 }
 
-/// Every button of the link pages, in display order.
+/// Control panel categories: title, description and icon names (the first the icon theme has wins).
+/// The index is the page number; the window draws pages 1 (appearance), 2 (display) and 6 (pointers) itself.
+pub const CATEGORIES: [(&str, &str, &[&str]); 9] = [
+    ("Control Panel Home", "", &["preferences-system", "preferences-desktop"]),
+    ("Appearance and Personalization", "Change the theme, colours, scaling and the look of applications", &["preferences-desktop-theme", "preferences-desktop-color", "preferences-desktop"]),
+    ("Display", "Make text and windows larger, change monitors and refresh rate", &["preferences-desktop-display", "video-display"]),
+    ("Desktop", "Wallpaper, desktop icons and desktop folders", &["preferences-desktop-wallpaper", "user-desktop"]),
+    ("Start Menu", "Folder links, the Start portrait and portable Start", &["start-here", "applications-other"]),
+    ("Network and Internet", "Wi-Fi, network adapters and connection settings", &["preferences-system-network", "network-wireless", "network-wired"]),
+    ("Mouse Pointers", "The Doro loading cursor and pointer colour", &["preferences-desktop-cursors", "input-mouse"]),
+    ("Hardware", "Mouse, touchpad and device overrides", &["preferences-desktop-peripherals", "input-mouse", "input-touchpad"]),
+    ("Programs", "Default applications and clipboard history", &["preferences-desktop-default-applications", "applications-system", "system-run"]),
+];
+const APPEARANCE: usize = 1;
+const DISPLAY: usize = 2;
+const DESKTOP: usize = 3;
+const START: usize = 4;
+const NETWORK: usize = 5;
+const HARDWARE: usize = 7;
+const PROGRAMS: usize = 8;
+
+/// Every link of the category pages, in display order.
 pub fn links(bin: &Path) -> Vec<Link> {
     let native = |name: &str| executable(&bin.join(name));
     let command = |page, label, path: Option<PathBuf>, args: &'static [&'static str]| Link { page, label, target: Target::Command(path, args) };
     let desktop = |page, label, ids: &'static [&'static str]| Link { page, label, target: Target::Desktop(ids) };
     let start = native("doroshell-start");
     let mut links = vec![
-        command(0, "Open Start menu", start.clone(), &[]),
-        command(0, "Edit folder links…", start.clone(), &["--settings"]),
-        command(0, "Choose Start portrait…", start, &["--portrait"]),
-        command(0, "Portable Start preferences…", native("doroshell-portable"), &[]),
+        command(START, "Open Start menu", start.clone(), &[]),
+        command(START, "Edit folder links…", start.clone(), &["--settings"]),
+        command(START, "Choose Start portrait…", start, &["--portrait"]),
+        command(START, "Portable Start preferences…", native("doroshell-portable"), &[]),
     ];
     if let Some(pc) = upstream(bin, "pcmanfm-qt") {
-        links.push(command(1, "Desktop and wallpaper preferences…", Some(pc.clone()), &["--profile", "lxqt", "--desktop-pref=general"]));
-        links.push(command(1, "Advanced display controls…", Some(pc), &["--profile", "lxqt", "--desktop-pref=advanced"]));
+        links.push(command(DESKTOP, "Desktop and wallpaper preferences…", Some(pc.clone()), &["--profile", "lxqt", "--desktop-pref=general"]));
+        links.push(command(DISPLAY, "Advanced display controls…", Some(pc), &["--profile", "lxqt", "--desktop-pref=advanced"]));
     } else {
-        links.push(desktop(1, "Desktop preferences…", &["pcmanfm-qt-desktop-pref.desktop"]));
-        links.push(desktop(1, "Display settings…", &["lxqt-config-monitor.desktop"]));
+        links.push(desktop(DESKTOP, "Desktop preferences…", &["pcmanfm-qt-desktop-pref.desktop"]));
+        links.push(desktop(DISPLAY, "Display settings…", &["lxqt-config-monitor.desktop"]));
     }
     // DoroShell runs Xfwm4; the Openbox tool is only the fallback for old installs.
-    links.push(desktop(1, "Window manager settings…", &["xfce-wm-settings.desktop", "obconf-qt.desktop"]));
+    links.push(desktop(APPEARANCE, "Window manager settings…", &["xfce-wm-settings.desktop", "obconf-qt.desktop"]));
     links.push(match native("doroshell-config-input") {
-        Some(unified) => command(2, "Mouse and Touchpad settings…", Some(unified), &[]),
-        None => desktop(2, "Keyboard and Mouse settings…", &["lxqt-config-input.desktop"]),
+        Some(unified) => command(HARDWARE, "Mouse and Touchpad settings…", Some(unified), &[]),
+        None => desktop(HARDWARE, "Keyboard and Mouse settings…", &["lxqt-config-input.desktop"]),
     });
     links.extend([
-        command(2, "Device overrides…", native("doroshell-input-overrides"), &[]),
-        desktop(3, "Choose default applications…", &["lxqt-config-file-associations.desktop"]),
-        command(3, "Wi-Fi & Network…", native("doroshell-network"), &[]),
-        command(3, "Clipboard history…", native("doroshell-clipboard"), &["--show"]),
-        desktop(4, "LXQt appearance settings…", &["lxqt-config-appearance.desktop"]),
+        command(HARDWARE, "Device overrides…", native("doroshell-input-overrides"), &[]),
+        desktop(PROGRAMS, "Choose default applications…", &["lxqt-config-file-associations.desktop"]),
+        command(NETWORK, "Wi-Fi & Network…", native("doroshell-network"), &[]),
+        command(PROGRAMS, "Clipboard history…", native("doroshell-clipboard"), &["--show"]),
+        desktop(APPEARANCE, "LXQt appearance settings…", &["lxqt-config-appearance.desktop"]),
     ]);
     links
 }
@@ -123,11 +144,43 @@ pub fn run(exe: &Path, args: &[String]) -> Result<String, String> {
     }
 }
 
-/// `doroshell-theme --status` output: index of the active preset and whether DoroShell manages the theme.
-pub fn theme_status(output: &str) -> Option<(usize, bool)> {
+/// `doroshell-theme --status` output: index of the active preset, whether DoroShell manages the theme,
+/// and whether applications are dark (older helpers do not say: dark, the default).
+pub fn theme_status(output: &str) -> Option<(usize, bool, bool)> {
     let value: serde_json::Value = serde_json::from_str(output).ok()?;
     let preset = value.get("preset")?.as_str()?;
-    Some((PRESETS.iter().position(|(id, _)| *id == preset)?, value.get("managed")?.as_bool()?))
+    let dark = value.get("apps").and_then(|apps| apps.as_str()) != Some("light");
+    Some((PRESETS.iter().position(|(id, _)| *id == preset)?, value.get("managed")?.as_bool()?, dark))
+}
+
+/// The UI scale doroshell-display saved, in percent (100 when unset or unreadable).
+pub fn saved_scale() -> i32 {
+    let saved = std::fs::read(gio::glib::user_config_dir().join("doroshell/display.json")).ok().and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    saved.and_then(|value| value.get("scale")?.as_i64()).filter(|percent| (100..=300).contains(percent) && percent % 25 == 0).unwrap_or(100) as i32
+}
+
+/// Palette roles a preset tile and the window use, in `Swatch` order.
+pub const ROLES: [&str; 8] = ["base", "window", "ink", "muted", "accent", "selection", "side", "edge"];
+
+/// `doroshell-theme --palettes` output: the role colours of every preset, in `PRESETS` order.
+pub fn palettes(output: &str) -> Option<Vec<[[u8; 3]; 8]>> {
+    let value: serde_json::Value = serde_json::from_str(output).ok()?;
+    let colour = |text: &str| -> Option<[u8; 3]> {
+        let hex = text.strip_prefix('#').filter(|hex| hex.len() == 6)?;
+        let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+        Some([byte(0)?, byte(2)?, byte(4)?])
+    };
+    PRESETS
+        .iter()
+        .map(|(id, _)| {
+            let preset = value.get(id)?;
+            let mut row = [[0; 3]; 8];
+            for (slot, role) in row.iter_mut().zip(ROLES) {
+                *slot = colour(preset.get(role)?.as_str()?)?;
+            }
+            Some(row)
+        })
+        .collect()
 }
 
 /// Arguments for doroshell-cursor, or the message to show when the choice is incomplete.
@@ -244,11 +297,22 @@ mod tests {
 
     #[test]
     fn theme_status_needs_a_known_preset_and_a_boolean() {
-        assert_eq!(theme_status(r#"{"preset":"heretic","managed":true}"#), Some((2, true)));
-        assert_eq!(theme_status(r#"{"preset":"windows","managed":false}"#), Some((0, false)));
+        assert_eq!(theme_status(r#"{"preset":"heretic","managed":true}"#), Some((2, true, true)));
+        assert_eq!(theme_status(r#"{"preset":"windows","managed":false,"apps":"light"}"#), Some((0, false, false)));
         assert_eq!(theme_status(r#"{"preset":"other","managed":true}"#), None);
         assert_eq!(theme_status(r#"{"preset":"polar","managed":"yes"}"#), None);
         assert_eq!(theme_status("Fixture finished"), None);
+    }
+
+    #[test]
+    fn palettes_need_every_preset_and_role() {
+        let row = |base: &str| format!(r##"{{"base":"{base}","window":"#221a1a","ink":"#f2f2f2","muted":"#b4b4b4","accent":"#ef4444","selection":"#b91c1c","side":"#260000","edge":"#8b0000"}}"##);
+        let all = format!(r#"{{"windows":{},"polar":{},"heretic":{},"spring":{}}}"#, row("#fff5fb"), row("#f4fbff"), row("#181818"), row("#fffdf0"));
+        let parsed = palettes(&all).unwrap();
+        assert_eq!((parsed[2][0], parsed[2][5]), ([0x18, 0x18, 0x18], [0xb9, 0x1c, 0x1c]));
+        assert_eq!(palettes(&all.replace(r#""spring""#, r#""other""#)), None);
+        assert_eq!(palettes(&all.replace("#fffdf0", "red")), None);
+        assert_eq!(palettes("Fixture finished"), None);
     }
 
     #[test]

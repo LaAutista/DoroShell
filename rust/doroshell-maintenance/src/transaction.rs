@@ -435,6 +435,7 @@ fn base_transaction(
 
 const SESSION: &str = ".doroshell-rust-session-v1";
 const DISPLAY_RESTORE: &str = ".doroshell-display-restore-v1";
+const FOLDERS: &str = ".doroshell-folder-defaults-v1";
 const THEME: &str = ".doroshell-rust-theme-v1";
 fn marked(runtime: &Path, name: &str) -> Result<bool> {
     match read_text(&runtime.join(name))?.as_deref() {
@@ -512,6 +513,7 @@ fn cancel_stage(root: &Path, p: &Change, o: &Options) -> Result<()> {
     if restore_commands
         || downgrade(&current, &staged, SESSION)?
         || downgrade(&current, &staged, DISPLAY_RESTORE)?
+        || downgrade(&current, &staged, FOLDERS)?
     {
         deploy(&current, o, "recover", p.legacy)?;
         deploy(&current, o, "refresh", p.legacy)?;
@@ -614,6 +616,17 @@ pub(super) fn resume(root: &Path, options: &Options) -> Result<()> {
             switch_workspace(&current, &next, &o, "--prepare-session")?;
         }
         if p.previous != "none" {
+            if downgrade(&current, &next, FOLDERS)?
+                && o.home
+                    .join(".local/state/doroshell-native/modules/file-manager.json")
+                    .try_exists()?
+            {
+                for op in ["--recover", "--undo"] {
+                    run(Command::new(current.join("bin/doroshell-modules"))
+                        .args(["file-manager", op, "--claim", "desktop", "--home"])
+                        .arg(&o.home))?;
+                }
+            }
             if downgrade(&current, &next, THEME)? {
                 run(setup(&current, &o, "--prepare-rc2-theme")
                     .arg("--target-runtime")
@@ -943,6 +956,42 @@ mod tests {
         rollback(root, &o).unwrap();
         assert_eq!(selected(&current).unwrap(), Some(one));
         assert_eq!(selected(&next).unwrap(), Some(two));
+    }
+
+    #[test]
+    fn folder_defaults_are_released_before_an_older_helper_is_selected() {
+        let home = Home::new();
+        let root = &home.0;
+        let opts = home.options();
+        let old = release("build-000001", "development");
+        let new = release("build-000002", "development");
+        stage(root, &old, None, "/usr/bin/true");
+        resume(root, &opts).unwrap();
+        stage(root, &new, Some(&old), "/usr/bin/true");
+        let next = root.join(&new.id).join("activation");
+        fs::write(next.join(FOLDERS), "1\n").unwrap();
+        program(
+            &next.join("bin/doroshell-modules"),
+            r#"#!/bin/sh
+set -eu
+[ "$1" = file-manager ] && [ "$3" = --claim ] && [ "$4" = desktop ] && [ "$5" = --home ] || exit 4
+printf '%s\n' "$2" >> "$6/folder-calls"
+[ "$2" = --recover ] || [ -f "$6/allow-undo" ]
+"#,
+        );
+        resume(root, &opts).unwrap();
+        let state = root.join(".local/state/doroshell-native/modules");
+        fs::create_dir_all(&state).unwrap();
+        fs::write(state.join("file-manager.json"), "{}").unwrap();
+        assert!(rollback(root, &opts).is_err());
+        assert_eq!(selected(&root.join("current")).unwrap(), Some(new));
+        fs::write(root.join("allow-undo"), "").unwrap();
+        resume(root, &opts).unwrap();
+        assert_eq!(selected(&root.join("current")).unwrap(), Some(old));
+        assert_eq!(
+            fs::read_to_string(root.join("folder-calls")).unwrap(),
+            "--recover\n--undo\n--recover\n--undo\n"
+        );
     }
 
     #[test]
