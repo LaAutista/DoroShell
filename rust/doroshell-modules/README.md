@@ -17,6 +17,6 @@ Use `doroshell-modules MODULE --plan` to preview the settings for the current us
 
 Maintenance uses a deployment claim to suspend a selection while it updates the underlying settings. Resuming keeps the selected options and records the new baseline. A conflicting edit to a managed key stops the operation. Other keys and personal additions are retained.
 
-Switching from a native RC2 single-desktop receipt restores its Openbox settings before staging the Xfwm4 preference. Returning to RC2 restores the previous Xfwm4 preference and recreates a receipt understood by the older installer. If xfconfd is already running for this home, undo checks its current count and restores the owned value there too, so a later settings save keeps the rollback.
+A single-desktop receipt that DoroShell 0.3.0-rc.2 wrote for Openbox is refused unchanged; undo it with that release first. If xfconfd is already running for this home, undo checks its current count and restores the owned value there too, so a later settings save keeps the rollback.
 
 Run `cargo test --manifest-path rust/Cargo.toml -p doroshell-modules` for the temporary-home tests. The additional `real_xfconf_stage_rebase_undo_and_concurrent_edit` test runs with `-- --ignored` and starts its own session bus and xfconfd in a temporary home. For a privately extracted XFConf package, set `DOROSHELL_TEST_XFCONFD`, `DOROSHELL_TEST_XFCONF_BIN`, and `DOROSHELL_TEST_XFCONF_LIBDIR` to the daemon executable, binary directory, and library directory.

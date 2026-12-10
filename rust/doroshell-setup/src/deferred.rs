@@ -48,11 +48,11 @@ fn query(key: &str) -> Result<Option<String>> {
         None
     })
 }
-pub(super) fn live_values_applied(home: &Path, workspace: bool) -> Result<bool> {
+pub(super) fn live_values_applied(home: &Path) -> Result<bool> {
     if !owner(home)? {
         return Ok(false);
     }
-    for &(key, _, managed) in wm_props(workspace) {
+    for &(key, _, managed) in wm_props(false) {
         if query(key)?.as_deref() != Some(managed) {
             return Ok(false);
         }
@@ -157,27 +157,6 @@ pub fn forget_wm(home: &Path) -> Result<()> {
     }
     Ok(())
 }
-pub fn cancel_theme(home: &Path, original: Option<&str>) -> Result<()> {
-    if !path(home, RECORD)?.try_exists()? {
-        return Ok(());
-    }
-    let _lock = Lock::acquire(&path(home, LOCK)?)?;
-    if let Some(mut j) = load(home)? {
-        let Some(row) = j["properties"].get(THEME) else {
-            return Ok(());
-        };
-        if row["original"][1].as_str() != original {
-            return Err("A different window manager theme restore is pending".into());
-        }
-        j["properties"].as_object_mut().unwrap().remove(THEME);
-        if j["properties"].as_object().unwrap().is_empty() {
-            clear(home, &j)?;
-        } else {
-            checkpoint(home, &j)?;
-        }
-    }
-    Ok(())
-}
 fn schedule_fields(home: &Path, fields: serde_json::Map<String, Value>) -> Result<()> {
     let active = owner(home)?;
     if !active && !path(home, RECORD)?.try_exists()? {
@@ -233,11 +212,11 @@ fn schedule_fields(home: &Path, fields: serde_json::Map<String, Value>) -> Resul
     println!("The previous XFConf settings will be restored at the next LXQt login.");
     Ok(())
 }
-pub fn schedule(home: &Path, before: &Value, target: &Value, workspace: bool) -> Result<()> {
+pub fn schedule(home: &Path, before: &Value, target: &Value) -> Result<()> {
     let xml = String::from_utf8(bytes(target)?)?;
     let prior = String::from_utf8(bytes(before)?)?;
     let mut fields = serde_json::Map::new();
-    for &(key, _, installed) in wm_props(workspace) {
+    for &(key, _, installed) in wm_props(false) {
         let original = xfconf::property(&xml, key)?;
         if xfconf::property(&prior, key)?
             .as_ref()
@@ -252,17 +231,6 @@ pub fn schedule(home: &Path, before: &Value, target: &Value, workspace: bool) ->
         );
     }
     schedule_fields(home, fields)
-}
-pub fn theme(home: &Path, original: Option<&str>) -> Result<()> {
-    schedule_fields(
-        home,
-        [(
-            THEME.into(),
-            json!({"installed":"DoroShell","original":original.map(|v|("string",v))}),
-        )]
-        .into_iter()
-        .collect(),
-    )
 }
 /// Reinstallation before a pending restore has run must back up the original
 /// settings, even if the previous daemon flushed the managed values again.
@@ -303,7 +271,7 @@ pub fn login(home: &Path) -> Result<()> {
     let Some(j) = load(home)? else { return Ok(()) };
     files_ok(home, &j)?;
     let mut wm_owned = false;
-    for s in ["wm", "snap", "session"] {
+    for s in ["snap", "session"] {
         let (_, scope) = crate::cli::load(&crate::cli::receipt(home, s)?, s)?;
         if scope["files"].get(WM_LOGIN).is_some() {
             if scope["phase"] != "installed" {
@@ -321,8 +289,8 @@ pub fn login(home: &Path) -> Result<()> {
     {
         return Ok(());
     }
-    // On a new LXQt login the daemon may not have started (e.g. Openbox was
-    // restored). An initial read activates it on that login's own bus.
+    // On a new LXQt login the daemon may not have started (e.g. another window
+    // manager was selected). An initial read activates it on that login's own bus.
     let _ = query("/general/use_compositing")?;
     if !owner(home)? {
         return Err("The deferred restore is waiting for this home's XFConf daemon".into());

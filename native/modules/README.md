@@ -7,7 +7,7 @@ Run `doroshell-modules MODULE --plan` to preview a module. Use `--apply` to save
 | `clipboard` | Add the clipboard quick-launch button immediately before Status Notifier on the DoroShell panel and start the history service at login. |
 | `dolphin`, `kate` | Set the directory or plain-text MIME association in both user MIME defaults files. |
 | `dolphin-dark`, `kate-dark` | Set the application’s colour scheme to Breeze Dark when that setting is independent of the managed DoroShell theme. Requires the Breeze Dark colour scheme. |
-| `single-desktop` | Set Xfwm4’s `/general/workspace_count` to one. An upgrade carries an existing managed single-desktop choice across from Openbox and keeps its rollback record. |
+| `single-desktop` | Set Xfwm4’s `/general/workspace_count` to one. A choice that 0.3.0-rc.2 recorded for Openbox is refused unchanged; undo it with that release first. |
 | `wallpaper-glass` | Enable the wallpaper-derived glass setting. |
 | `taskbar-size` | Set the icon size and task-button width on the DoroShell panel with `--taskbar-size small`, `medium` or `large`. |
 | `taskbar` | Set the stock LXQt panel1 taskbar style with `--taskbar-style icons` or `standard`. Applying this module detaches DockBarX from panel1. |

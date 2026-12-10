@@ -253,7 +253,10 @@ fn stage(
             ".local/bin/doroshell-native-panel",
         ] {
             if path(home, key)?.try_exists()? {
-                return Err("An RC2 panel installation exists; migrate its ownership first".into());
+                return Err(
+                    "An RC2 panel installation exists. Remove RC2 with its own remover first."
+                        .into(),
+                );
             }
         }
         Ok(())

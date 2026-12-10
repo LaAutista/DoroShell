@@ -166,20 +166,11 @@ fn fixture(name: &str) -> Result<()> {
                 if home.join("theme-personal-change").is_file() {
                     return Err("Personal theme edit".into());
                 }
-                if env::current_exe()?
-                    .parent()
-                    .unwrap()
-                    .join("../.doroshell-rust-theme-v1")
-                    .is_file()
-                {
-                    atomic(
-                        &rec,
-                        serde_json::to_vec(&json!({"backup":{},"selected":a[i+1]}))?.as_slice(),
-                        0o600,
-                    )?;
-                } else {
-                    atomic(&rec, a[i + 1].as_bytes(), 0o600)?;
-                }
+                atomic(
+                    &rec,
+                    serde_json::to_vec(&json!({"backup":{},"selected":a[i+1]}))?.as_slice(),
+                    0o600,
+                )?;
             } else if has("--restore") {
                 write(&rec, &absent())?;
             }
@@ -309,7 +300,7 @@ fn independent_and_v1() {
     t.call("doroshell-theme", &["--apply", "heretic"], true);
     t.core(&["--apply"], true);
     t.core(&["--remove"], true);
-    assert_eq!(t.get(THEME), present(b"heretic", 0o600));
+    assert_eq!(t.json(THEME)["selected"], "heretic");
     assert_eq!(t.get(RC), present(b"<personal/>", 0o640));
     let t = Install::new();
     t.call("doroshell-setup", &["--apply"], true);
@@ -344,7 +335,7 @@ fn subset_recovery() {
     t.core(&["--apply", "--modules", "snapping", "theme"], true);
     t.call("doroshell-theme", &["--apply", "heretic"], true);
     t.core(&["--remove", "--modules", "snapping"], true);
-    assert_eq!(t.contents(THEME), "heretic");
+    assert_eq!(t.json(THEME)["selected"], "heretic");
     assert!(!t.file(WM).exists());
     t.core(&["--remove"], true);
     let t = Install::new();
@@ -377,36 +368,85 @@ fn malformed_and_existing() {
         Path::new("/bin/true")
     );
 }
-fn theme_upgrade() {
+fn openbox_theme_receipt_is_refused() {
     let t = Install::new();
     t.core(&["--apply", "--modules", "theme"], true);
     let old = json!({"backup":{(RC):{}},"selected":"heretic"});
     t.put(THEME, &serde_json::to_vec(&old).unwrap(), 0o600);
     t.put("theme-probe", b"", 0o600);
-    atomic(&t.bin.join("../.doroshell-rust-theme-v1"), b"1\n", 0o644).unwrap();
-    t.put("theme-personal-change", b"", 0o644);
     t.core(&["--refresh"], false);
     assert_eq!(t.json(THEME), old);
-    fs::remove_file(t.file("theme-personal-change")).unwrap();
-    t.core(&["--refresh"], true);
-    assert_eq!(t.json(THEME)["selected"], "heretic");
-    assert!(t.json(THEME)["backup"].get(RC).is_none());
-    let calls = t.contents("theme-probe");
-    assert!(calls.contains("--apply heretic unix:path=/dev/null"));
-    let login = ".config/autostart/doroshell-appearance-upgrade.desktop";
-    assert!(t.contents(login).contains("--appearance-login"));
-    t.core(&["--refresh"], true);
-    assert_eq!(calls, t.contents("theme-probe"));
-    t.core(&["--remove"], true);
-    assert_eq!(t.get(login), absent());
+    assert!(t.contents("theme-probe").is_empty());
+    // A theme DoroShell does not own is left alone.
     let t = Install::new();
     t.put(THEME, &serde_json::to_vec(&old).unwrap(), 0o600);
     t.core(&["--apply", "--modules", "theme"], true);
-    atomic(&t.bin.join("../.doroshell-rust-theme-v1"), b"1\n", 0o644).unwrap();
     t.put("theme-probe", b"", 0o600);
     t.core(&["--refresh"], true);
     assert!(t.contents("theme-probe").is_empty());
     assert_eq!(t.json(THEME), old);
+}
+/// Receipts written before Xfwm4 list a placeholder "openbox-default" step.
+fn retired_openbox_step() {
+    let with_placeholder = |t: &Install, owned: bool| {
+        let mut j = t.json(CORE);
+        j["steps"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, json!("openbox-default"));
+        j["owned"].as_array_mut().unwrap().insert(0, json!(owned));
+        j["next"] = json!(j["next"].as_u64().unwrap() + 1);
+        j["seed"] = if owned {
+            present(b"<rc2/>", 0o600)
+        } else {
+            absent()
+        };
+        t.put(CORE, &serde_json::to_vec(&j).unwrap(), 0o600);
+        t.get(CORE)
+    };
+    let t = Install::new();
+    t.put(RC, b"<personal/>", 0o640);
+    t.core(&["--apply"], true);
+    let saved = with_placeholder(&t, false);
+    t.core(&["--refresh"], true);
+    t.core(&["--apply"], true);
+    assert_eq!(t.get(CORE), saved);
+    t.core(&["--remove", "--modules", "snapping"], true);
+    let j = t.json(CORE);
+    assert!(j.get("seed").is_none() && !j["steps"].to_string().contains("openbox"));
+    with_placeholder(&t, false);
+    t.core(&["--remove"], true);
+    assert_eq!(t.get(CORE), absent());
+    // Interrupted while the placeholder was the active step.
+    let t = Install::new();
+    t.core(&["--apply"], true);
+    let mut j = t.json(CORE);
+    t.core(&["--remove"], true);
+    j["steps"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, json!("openbox-default"));
+    j["owned"].as_array_mut().unwrap().insert(0, json!(false));
+    j["seed"] = absent();
+    j["next"] = json!(0);
+    j["active"] = json!(true);
+    j["phase"] = json!("install");
+    t.put(CORE, &serde_json::to_vec(&j).unwrap(), 0o600);
+    t.core(&["--recover"], true);
+    assert_eq!(t.json(CORE)["phase"], "installed");
+    assert!(t.file(UPDATE).is_symlink() && t.file(WM).exists());
+    t.core(&["--remove"], true);
+    assert_eq!(t.get(RC), absent());
+    // DoroShell 0.3.0-rc.2 owned rc.xml itself: refuse without touching anything.
+    let t = Install::new();
+    t.core(&["--apply"], true);
+    t.put(RC, b"<rc2/>", 0o600);
+    let saved = with_placeholder(&t, true);
+    for op in ["--refresh", "--apply", "--remove", "--recover"] {
+        t.core(&[op], false);
+        assert_eq!(t.get(CORE), saved);
+        assert_eq!(t.get(RC), present(b"<rc2/>", 0o600));
+    }
 }
 fn main() -> ExitCode {
     let exe = env::current_exe().unwrap();
@@ -432,7 +472,11 @@ fn main() -> ExitCode {
         ("prior ownership and v1 journal", independent_and_v1),
         ("interrupted subset removal and layering", subset_recovery),
         ("tampering and aliases", malformed_and_existing),
-        ("owned legacy theme refresh", theme_upgrade),
+        (
+            "Openbox-era theme receipt",
+            openbox_theme_receipt_is_refused,
+        ),
+        ("retired Openbox step", retired_openbox_step),
     ] {
         case();
         println!("PASS {label}");

@@ -24,7 +24,6 @@ pub struct Receipt {
     #[serde(rename = "inputPrefsAbsent")]
     pub input_absent: bool,
     pub preset: String,
-    pub seed: Value,
     pub steps: Vec<String>,
     pub modules: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -41,7 +40,6 @@ impl Receipt {
             owned: vec![],
             input_absent: false,
             preset: "windows".into(),
-            seed: absent(),
             steps: vec![],
             modules: vec![],
             subset: None,
@@ -61,6 +59,7 @@ impl Receipt {
             v["modules"] = json!(["core"]);
             v["version"] = json!(2);
         }
+        retire_openbox(&mut v)?;
         let j: Self = serde_json::from_value(v)?;
         j.validate()?;
         Ok(Some(j))
@@ -103,17 +102,6 @@ impl Receipt {
         if covered != expected {
             return Err("Saved module list does not match the installation stages".into());
         }
-        validate(&self.seed)?;
-        if (self.seed != absent())
-            != self
-                .steps
-                .iter()
-                .position(|s| s == "openbox-default")
-                .is_some_and(|n| self.owned[n])
-            || self.seed != absent() && self.seed["mode"] != 0o600
-        {
-            return Err("Invalid Openbox backup".into());
-        }
         if let Some(d) = &self.subset {
             if !PRESETS.contains(&d.preset.as_str())
                 || d.request.is_empty()
@@ -129,4 +117,29 @@ impl Receipt {
         self.validate()?;
         atomic(name, &serde_json::to_vec(self)?, 0o600)
     }
+}
+/// Drops the retired Openbox placeholder step that receipts before Xfwm4 recorded.
+/// Only a step that owned Openbox's rc.xml (DoroShell 0.3.0-rc.2) is refused.
+fn retire_openbox(v: &mut Value) -> Result<()> {
+    let seed = v.as_object_mut().and_then(|o| o.remove("seed"));
+    let Some(i) = v["steps"]
+        .as_array()
+        .and_then(|s| s.iter().position(|s| s == RETIRED))
+    else {
+        return Ok(());
+    };
+    let owned = v["owned"].as_array_mut().filter(|o| o.len() > i);
+    let owned = owned.ok_or("Invalid core receipt")?;
+    if owned.remove(i) != false || seed.is_some_and(|s| s != absent()) {
+        return Err("This installation manages Openbox for DoroShell 0.3.0-rc.2, which this release no longer supports. Remove it with that release first.".into());
+    }
+    v["steps"].as_array_mut().unwrap().remove(i);
+    let next = v["next"].as_u64().ok_or("Invalid core receipt")? as usize;
+    if next > i {
+        v["next"] = json!(next - 1);
+    } else if next == i {
+        // The retired step was about to run; nothing remains to do for it.
+        v["active"] = json!(false);
+    }
+    Ok(())
 }

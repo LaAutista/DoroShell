@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //! Single package inventory for an Arch-based LXQt/X11 + Xfwm4 install.
 //! Rust is checked by asking cargo, not here: a rustup install is not a pacman package.
-//! shortcut: copied from the C++ list with openbox swapped for xfwm4;
-//! trim the Qt build packages as components leave C++.
+//! shortcut: copied from the C++ list; trim the Qt build packages as components leave C++.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Group {

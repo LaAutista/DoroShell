@@ -1,10 +1,10 @@
 # Native DoroShell development build
 
-## Rust installer and RC2 upgrades
+## Rust installer
 
-`bootstrap.sh --plan` previews installation. The same command with `--apply` installs or updates from the selected channel. On a native 0.3.0-rc.2 desktop, use the one-click bootstrap for the first Rust update so it can install Cargo, Xfwm4 and xfconf. Subsequent updates use the same command; `~/.local/bin/doroshell-update` exists only on fresh Rust installations and on migrated accounts whose RC2 installation had it. The bootstrap accepts a distribution Rust toolchain or rustup. The `--no-packages` option leaves package installation to the user.
+`bootstrap.sh --plan` previews installation. The same command with `--apply` installs or updates from the selected channel. Updates use the same command, or `~/.local/bin/doroshell-update` when the maintenance module is installed. The installer refuses DoroShell 0.3.0-rc.2 runtimes and accounts with RC2 or migrated RC2 receipts, because they need Openbox; remove those with their own remover first. The bootstrap accepts a distribution Rust toolchain or rustup. The `--no-packages` option leaves package installation to the user.
 
-The Cargo workspace supplies maintenance, core setup, launcher registration, migration, launcher routing, optional modules and panel profile management. The CMake `doroshell-bundle` target builds the patched native dependencies and stages the Rust executables beside them. Updates reuse Cargo dependency builds under `~/.local/share/doroshell/native/cargo-cache`. Each installed revision keeps its own executable copies for rollback. The Rust session setup stages Xfwm4 with compositing off and uses LXQt global shortcuts for Print and Alt+F1. Existing managed Openbox settings carry their rollback records across the upgrade.
+The Cargo workspace supplies maintenance, core setup, launcher registration, launcher routing, optional modules and panel profile management. The CMake `doroshell-bundle` target builds the patched native dependencies and stages the Rust executables beside them. Updates reuse Cargo dependency builds under `~/.local/share/doroshell/native/cargo-cache`. Each installed revision keeps its own executable copies for rollback. The Rust session setup stages Xfwm4 with compositing off and uses LXQt global shortcuts for Print and Alt+F1.
 
 Build the seven installer tools with `cmake --build BUILD --target doroshell-installer-build` and run their tests with `ctest --test-dir BUILD -R rust-installer --output-on-failure`. When changing the standalone bootstrap sources or package inventory, refresh their embedded hashes with `cmake -DREFRESH=ON -P native/maintenance/bootstrap-pins.cmake`.
 
@@ -53,7 +53,7 @@ Use `ctest --test-dir BUILD --output-on-failure` after building the default targ
 
 ## Rust installation and login checks
 
-A temporary-home install built the Rust workspace and the patched panel, desktop, input dialog and ScreenGrab from a local Git mirror. The installed updater selected the same build on a repeat run. The mixed-version acceptance test exercises the released C++ updater, changes the theme on Rust, rolls back to RC2 and checks that removal restores the original contents and permissions.
+A temporary-home install built the Rust workspace and the patched panel, desktop, input dialog and ScreenGrab from a local Git mirror. The installed updater selected the same build on a repeat run.
 
 The private LXQt login test checks the panel, desktop and resident Start menu. With both fresh and stale XFConf settings, Xfwm4 leaves the X11 compositor selection unowned from launch. The saved-display autostart restores the test account’s 125% scale. The separate private display test uses a simulated NVIDIA control for VSync.
 
@@ -63,6 +63,6 @@ The native bootstrap built the complete private runtime from a Git mirror of the
 
 A separate private Xvfb test started the real LXQt session manager and observed the bundled panel, PCManFM desktop, Recent programs tracker and snap helper running together. That test used a fresh temporary home, private session bus, and isolated autostart directories. It did not run a display manager, change a physical monitor or connect to a wireless network.
 
-The RC2 migration tests cover launcher ownership, existing panel pins and configuration, interrupted writes, repeat application, updates and restoring the original RC2 paths. The native release-switch tests cover failure during an update, a withdrawn selection, rollback and a missing shared-library dependency. The screenshot suite exercises PNG handoff to the real patched ScreenGrab editor on a private X11 display.
+The native release-switch tests cover failure during an update, a withdrawn selection, rollback and a missing shared-library dependency. The screenshot suite exercises PNG handoff to the real patched ScreenGrab editor on a private X11 display.
 
 The affected laptop, a physical Wi-Fi connection and the monitor manufacturer's refresh-rate behavior still require hardware acceptance. The public release is a candidate.

@@ -531,14 +531,14 @@ mod tests {
         let mut f = Fixture::new("laptop");
         f.missing = vec!["xfwm4", "xfconf", "networkmanager", "network-manager-applet", "ark"];
         f.tools = vec!["pacman", "xprop", "cargo", "rustc"];
-        f.wm = "Openbox";
+        f.wm = "KWin";
         f.write("root/sys/class/net/wlan0/wireless/x", "");
         let r = f.inspect();
         assert!(!r.ok());
         assert_eq!(status(&r, "window-manager-installed"), Status::MissingPackage);
         // The running window manager is reported separately from what is installed.
         assert_eq!(status(&r, "window-manager"), Status::Warning);
-        assert_eq!(r.active_window_manager.as_deref(), Some("Openbox"));
+        assert_eq!(r.active_window_manager.as_deref(), Some("KWin"));
         assert_eq!(status(&r, "archive-actions"), Status::MissingPackage);
         assert_eq!(status(&r, "network-packages"), Status::MissingPackage);
         // Absent tools are unavailable probes, not second failures.
@@ -547,7 +547,6 @@ mod tests {
         assert_eq!((r.wifi_adapters, status(&r, "build-tools")), (1, Status::Ok));
         assert_eq!(r.missing_packages(), ["xfwm4", "xfconf", "ark", "networkmanager", "network-manager-applet"]);
         assert!(r.to_text().contains("sudo pacman -S --needed xfwm4 xfconf ark networkmanager network-manager-applet"));
-        assert!(!r.to_text().to_lowercase().contains("install openbox"));
     }
 
     #[test]
@@ -625,7 +624,7 @@ mod tests {
         f.compositing = None; // the query failed: the cause is not known, so neither is the setting
         assert_eq!(status(&f.inspect(), "compositor"), Status::Unavailable);
         f.compositing = Some("false");
-        f.wm = "Openbox";
+        f.wm = "KWin";
         let r = f.inspect();
         let summary = &r.checks.iter().find(|c| c.id == "compositor").unwrap().summary;
         assert!(summary.starts_with("Saved Xfwm4 setting"), "with another window manager running this is only the saved preference: {summary}");

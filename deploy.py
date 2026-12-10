@@ -1,11 +1,7 @@
-"""One-time handoff for the published RC2 updater, which invokes python3 deploy.py."""
-import os
-from pathlib import Path
+"""Answers the published RC2 updater, which invokes python3 deploy.py."""
 import sys
 
-checkout = Path(__file__).resolve().parent
-os.execv("/usr/bin/bash", [
-    "bash", str(checkout / "bootstrap.sh"),
-    "--channel", os.environ.get("DOROSHELL_UPDATE_CHANNEL", "development"),
-    "--rc2-revision", checkout.name, *sys.argv[1:],
-])
+sys.exit(
+    "DoroShell no longer supports Openbox, so it cannot update DoroShell RC2. "
+    "Remove RC2 with its own remover first, then install DoroShell with bootstrap.sh."
+)

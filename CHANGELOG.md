@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+DoroShell no longer supports Openbox. It runs only on Xfwm4, with the compositor off. Existing DoroShell installations on Xfwm4 keep updating and removing as before, and an old Openbox placeholder in their records is dropped without touching any Openbox file. DoroShell 0.3.0-rc.2, RC2 and accounts migrated from RC2 still need Openbox, so the installer now refuses them with a short explanation instead of upgrading, rolling back to or restoring them. Remove those first with their own remover, or with an older DoroShell release for a migrated account. The Window manager settings link opens only the Xfwm4 settings.
+
 A new full installation includes clipboard history: a clipboard button beside the notification area opens the list of recent copies. It used to require `--with clipboard`. Existing installations keep their current selection; add it with `doroshell-update --with clipboard`.
 
 The Print key keeps opening DoroShell's screenshot tool, where you drag to select an area, and Alt+F1 keeps opening Start. LXQt's shortcut service holds its own copy of the shortcuts and wrote it back over DoroShell's changes the next time it saved, for example when the panel restarted after a theme change, so Print went back to a full-screen grab. DoroShell now restarts that service whenever it changes the shortcut file, so the service loads the new shortcuts.

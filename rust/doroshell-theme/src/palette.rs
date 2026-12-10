@@ -17,9 +17,6 @@ pub struct Edit {
 
 pub type Palette = BTreeMap<String, String>;
 
-/// Heretic as RC2 drew it: kept so the C++ inventory is reproduced exactly.
-const RC2_HERETIC: &str = "#222124 #302c30 #f8eeee #c3aeb6 #d97682 #70323d #211c20 #a65c68 #838083";
-
 pub fn palette(preset: &str) -> Res<Palette> {
     let row = match preset {
         "windows" => "#fff5fb #f4dce9 #351329 #715064 #934369 #edafd2 #773353 #b9799e #a2748a",
@@ -52,7 +49,6 @@ fn template(file: &str) -> &'static str {
         "panel-theme-glass.qss" => include_str!("../templates/panel-theme-glass.qss"),
         "scheme.colors" => include_str!("../templates/scheme.colors"),
         "kate.json" => include_str!("../templates/kate.json"),
-        "themerc" => include_str!("../templates/themerc"),
         "xfwm4-themerc" => include_str!("../templates/xfwm4-themerc"),
         _ => unreachable!("theme template {file}"),
     }
@@ -81,10 +77,9 @@ fn render(file: &str, mut p: Palette, glass: bool) -> String {
     text
 }
 
-/// `legacy` reproduces the C++ inventory (Openbox) so that its receipts verify and restore.
 /// Every managed file and setting for a preset; `scale` sizes the Xfwm4 frame (1.0 = 100%).
-pub fn edits(preset: &str, legacy: bool, scale: f32) -> Res<Vec<Edit>> {
-    edits_with(preset, legacy, scale, false)
+pub fn edits(preset: &str, scale: f32) -> Res<Vec<Edit>> {
+    edits_with(preset, scale, false)
 }
 
 /// Application interiors under a light shell when applications are dark: Breeze Dark's surfaces,
@@ -98,9 +93,9 @@ fn dark_interiors(p: &Palette) -> Palette {
 }
 
 /// `dark_apps` gives a light preset dark application interiors; the shell keeps the preset's colours.
-pub fn edits_with(preset: &str, legacy: bool, scale: f32, dark_apps: bool) -> Res<Vec<Edit>> {
-    let p = if legacy && preset == "heretic" { colours(RC2_HERETIC) } else { palette(preset)? };
-    let apps = if dark_apps && !legacy && preset != "heretic" { dark_interiors(&p) } else { p.clone() };
+pub fn edits_with(preset: &str, scale: f32, dark_apps: bool) -> Res<Vec<Edit>> {
+    let p = palette(preset)?;
+    let apps = if dark_apps && preset != "heretic" { dark_interiors(&p) } else { p.clone() };
     let mut all = Vec::new();
     let mut file = |name: String, bytes: &[u8]| {
         all.push(Edit { path: name, kind: "file", section: String::new(), key: String::new(), desired: b64(bytes) })
@@ -117,14 +112,10 @@ pub fn edits_with(preset: &str, legacy: bool, scale: f32, dark_apps: bool) -> Re
         ".local/share/org.kde.syntax-highlighting/themes/doroshell.theme".into(),
         render("kate.json", apps.clone(), false).as_bytes(),
     );
-    if legacy {
-        file(".local/share/themes/DoroShell/openbox-3/themerc".into(), render("themerc", p.clone(), false).as_bytes());
-    } else {
-        let dir = format!(".local/share/themes/{WM_THEME}/xfwm4/");
-        file(format!("{dir}themerc"), render("xfwm4-themerc", p.clone(), false).as_bytes());
-        for (name, bytes) in xfwm4::pixmaps(&p, scale) {
-            file(format!("{dir}{name}.xpm"), &bytes);
-        }
+    let dir = format!(".local/share/themes/{WM_THEME}/xfwm4/");
+    file(format!("{dir}themerc"), render("xfwm4-themerc", p.clone(), false).as_bytes());
+    for (name, bytes) in xfwm4::pixmaps(&p, scale) {
+        file(format!("{dir}{name}.xpm"), &bytes);
     }
     let mut ini = |path: &str, section: &str, key: &str, value: &str| {
         all.push(Edit {
@@ -159,20 +150,11 @@ pub fn edits_with(preset: &str, legacy: bool, scale: f32, dark_apps: bool) -> Re
     ini("lxqt/lxqt.conf", "Qt", "style", "Fusion");
     ini("lxqt/lxqt.conf", "General", "icon_theme", if preset == "heretic" { "breeze-dark" } else { "breeze" });
     ini("lxqt/lxqt.conf", "General", "icon_follow_color_scheme", "false");
-    if legacy {
-        all.push(Edit {
-            path: ".config/openbox/rc.xml".into(),
-            kind: "obtheme",
-            section: String::new(),
-            key: String::new(),
-            desired: "DoroShell".into(),
-        });
-    }
     Ok(all)
 }
 
 pub fn generate(preset: &str, destination: &str) -> Res<()> {
-    let plan = edits(preset, false, 1.0)?;
+    let plan = edits(preset, 1.0)?;
     let root = std::path::absolute(destination).map_err(|_| "Choose a new output directory.")?;
     if root.symlink_metadata().is_ok() {
         return Err("Choose a new output directory.".into());

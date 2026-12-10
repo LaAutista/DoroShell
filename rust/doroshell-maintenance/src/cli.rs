@@ -39,7 +39,6 @@ pub(crate) struct Options {
     pub r#ref: String,
     pub kind: String,
     pub panel: String,
-    pub rc2_revision: String,
     pub home: PathBuf,
     pub current: PathBuf,
     pub packages: bool,
@@ -94,25 +93,16 @@ pub(crate) fn scope(o: &Options, installed: bool) -> Vec<String> {
     base
 }
 
-pub(crate) fn prepare(o: &mut Options, legacy: bool, installed: bool) -> Result<()> {
-    if legacy {
-        if o.explicit_scope || !o.base.is_empty() {
-            return Err(
-                "RC2 migration retains its installed base selection. Omit --modules.".into(),
-            );
-        }
-    } else {
-        if !installed && (!o.explicit_scope || o.base.iter().any(|s| s == "core")) {
-            // A full installation includes these; they remain optional and removable.
-            for (at, name) in ["single-desktop", "clipboard"].into_iter().enumerate() {
-                if !o.extras.iter().any(|s| s == name) {
-                    o.extras.insert(at.min(o.extras.len()), name.into());
-                }
+pub(crate) fn prepare(o: &mut Options, installed: bool) {
+    if !installed && (!o.explicit_scope || o.base.iter().any(|s| s == "core")) {
+        // A full installation includes these; they remain optional and removable.
+        for (at, name) in ["single-desktop", "clipboard"].into_iter().enumerate() {
+            if !o.extras.iter().any(|s| s == name) {
+                o.extras.insert(at.min(o.extras.len()), name.into());
             }
         }
-        o.base = scope(o, installed);
     }
-    Ok(())
+    o.base = scope(o, installed);
 }
 
 fn choose(o: &mut Options, name: &str, with: bool) -> Result<()> {
@@ -170,12 +160,6 @@ pub(crate) fn parse(argv: &[String]) -> Result<Options> {
             "--remove" if command == "bootstrap" => removing = true,
             "--channel" if o.channel.is_empty() => o.channel = value()?.into(),
             "--ref" if o.r#ref.is_empty() => o.r#ref = value()?.into(),
-            "--rc2-revision" if command == "bootstrap" && o.rc2_revision.is_empty() => {
-                o.rc2_revision = value()?.into();
-                if !revision(&o.rc2_revision) {
-                    return Err("Invalid RC2 revision".into());
-                }
-            }
             "--kind" => o.kind = value()?.into(),
             "--current" => o.current = value()?.into(),
             "--home" => o.home = value()?.into(),
@@ -203,12 +187,6 @@ pub(crate) fn parse(argv: &[String]) -> Result<Options> {
             _ => return Err("Conflicting removal action".into()),
         }
         .into();
-    }
-    if !o.rc2_revision.is_empty() && !o.r#ref.is_empty() {
-        if o.rc2_revision != o.r#ref {
-            return Err("Conflicting RC2 release revision".into());
-        }
-        o.r#ref.clear();
     }
     if !matches!(o.channel.as_str(), "" | "stable" | "development") {
         return Err("Invalid channel".into());

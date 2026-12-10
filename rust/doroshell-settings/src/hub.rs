@@ -80,8 +80,7 @@ pub fn links(bin: &Path) -> Vec<Link> {
         links.push(desktop(DESKTOP, "Desktop preferences…", &["pcmanfm-qt-desktop-pref.desktop"]));
         links.push(desktop(DISPLAY, "Display settings…", &["lxqt-config-monitor.desktop"]));
     }
-    // DoroShell runs Xfwm4; the Openbox tool is only the fallback for old installs.
-    links.push(desktop(APPEARANCE, "Window manager settings…", &["xfce-wm-settings.desktop", "obconf-qt.desktop"]));
+    links.push(desktop(APPEARANCE, "Window manager settings…", &["xfce-wm-settings.desktop"]));
     links.push(match native("doroshell-config-input") {
         Some(unified) => command(HARDWARE, "Mouse and Touchpad settings…", Some(unified), &[]),
         None => desktop(HARDWARE, "Keyboard and Mouse settings…", &["lxqt-config-input.desktop"]),

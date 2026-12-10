@@ -23,12 +23,6 @@ pub fn wm_props(workspace: bool) -> &'static [(&'static str, &'static str, &'sta
     }
 }
 const RECENT: &str = ".config/autostart/doroshell-recent-programs.desktop";
-pub const UPDATE_COMMAND: &str = ".local/bin/doroshell-update";
-pub const REMOVE_COMMAND: &str = ".local/bin/doroshell-remove";
-pub const MIGRATION_COMMANDS: &[(&str, &str)] = &[
-    (UPDATE_COMMAND, "migration-update"),
-    (REMOVE_COMMAND, "migration-remove"),
-];
 pub const DISPLAY_LOGIN: &str = ".config/autostart/doroshell-display-restore.desktop";
 pub const DESKTOP: &str = ".config/autostart/lxqt-desktop.desktop";
 const INPUT_AUTO: &str = ".config/autostart/doroshell-input-defaults.desktop";
@@ -83,9 +77,6 @@ const NETWORK: Entry = ent(
     "Network",
     "",
 );
-pub fn network_entry(home: &Path, bin: &Path) -> Result<Value> {
-    desired(NETWORK, home, bin, &absent(), false)
-}
 const SETTINGS: Entry = ent(
     "doroshell-settings",
     "doroshell-settings",
@@ -147,7 +138,7 @@ pub fn entries(scope: &str) -> Result<Vec<Entry>> {
         "clipboard-entry" => vec![CLIP],
         "screenshot-entry" => vec![CAP],
         "recent" => vec![REC],
-        "snap" | "wm" => WM.to_vec(),
+        "snap" => WM.to_vec(),
         "session" => [&WM[..], &[BIND, REC]].concat(),
         "print-key" => vec![Entry {
             exe: "doroshell-screenshot",
@@ -159,7 +150,6 @@ pub fn entries(scope: &str) -> Result<Vec<Entry>> {
             ..BIND
         }],
         "desktop" => vec![ent(DESKTOP, "doroshell-desktop", "", "", "", ""), DISPLAY],
-        "display-restore" => vec![DISPLAY],
         crate::appearance_upgrade::SCOPE => vec![ent(
             crate::appearance_upgrade::ENTRY,
             "doroshell-setup",
@@ -167,22 +157,6 @@ pub fn entries(scope: &str) -> Result<Vec<Entry>> {
             "",
             "",
             " --appearance-login",
-        )],
-        "migration-update" => vec![ent(
-            UPDATE_COMMAND,
-            "doroshell-maintenance",
-            "",
-            "",
-            "",
-            "update",
-        )],
-        "migration-remove" => vec![ent(
-            REMOVE_COMMAND,
-            "doroshell-maintenance",
-            "",
-            "",
-            "",
-            "remove",
         )],
         "input" => vec![
             ent(
@@ -204,16 +178,6 @@ pub fn entries(scope: &str) -> Result<Vec<Entry>> {
         ],
         _ => return Err(format!("Unknown setup group: {scope}").into()),
     })
-}
-pub fn old_names(scope: &str) -> Vec<String> {
-    let mut k = match scope {
-        "desktop" => vec![DESKTOP],
-        "snap" => vec![OLD_RC, OLD_SNAP],
-        "session" => vec![OLD_RC, KEYS, OLD_SNAP, RECENT],
-        _ => vec![],
-    };
-    k.sort_unstable();
-    k.into_iter().map(str::to_owned).collect()
 }
 pub fn utf8(bytes: &[u8]) -> Result<&str> {
     let s = std::str::from_utf8(bytes)?;
@@ -512,80 +476,6 @@ fn transition_path(text: &str, from: &str, to: &str) -> Result<String> {
 fn snapshot_text(s: &Value) -> Result<String> {
     Ok(utf8(&bytes(s)?)?.to_owned())
 }
-// Older versions inserted these three bindings as one block. Treat its bytes
-// as the owned value. Changes to the WM theme or another XML section survive
-// the switch in either direction, even if those changes followed snapping.
-fn snap_block(source: &str) -> Result<Option<&str>> {
-    const MARK: &str = "\n<!-- DoroShell native snapping -->\n";
-    if source.is_empty() {
-        return Ok(None);
-    }
-    let doc = roxmltree::Document::parse(source)?;
-    if doc.root_element().tag_name().name() != "openbox_config" {
-        return Err("Unsupported Openbox document".into());
-    }
-    let Some(at) = source.find(MARK) else {
-        return Ok(None);
-    };
-    if source[at + MARK.len()..].contains(MARK) {
-        return Err("Duplicate DoroShell snapping block".into());
-    }
-    let mut end = at + MARK.len();
-    for k in ["Left", "Right", "Down"] {
-        let line = source[end..]
-            .split_inclusive('\n')
-            .next()
-            .ok_or("Incomplete DoroShell snapping block")?;
-        if !line.starts_with(&format!(
-            "<keybind key=\"W-{k}\"><action name=\"Execute\"><command>"
-        )) || !line.ends_with("</command></action></keybind>\n")
-        {
-            return Err("Edited DoroShell snap binding".into());
-        }
-        end += line.len();
-    }
-    Ok(Some(&source[at..end]))
-}
-fn edit_old_rc(current: &str, from: &str, to: &str) -> Result<String> {
-    let now = snap_block(current)?;
-    let dest = snap_block(to)?;
-    if now == dest {
-        return Ok(current.to_owned());
-    }
-    if now != snap_block(from)? {
-        return Err("Edited DoroShell snap binding".into());
-    }
-    let mut out = if let Some(block) = now {
-        current.replacen(block, "", 1)
-    } else {
-        current.to_owned()
-    };
-    if let Some(block) = dest {
-        let doc = roxmltree::Document::parse(&out)?;
-        if doc
-            .descendants()
-            .filter(|n| n.tag_name().name() == "keyboard")
-            .count()
-            != 1
-            || doc
-                .descendants()
-                .filter_map(|n| n.attribute("key"))
-                .flat_map(str::split_whitespace)
-                .any(|s| {
-                    ["W-Left", "W-Right", "W-Down"]
-                        .iter()
-                        .any(|k| s.eq_ignore_ascii_case(k))
-                })
-        {
-            return Err("Personal Openbox bindings would conflict with RC2".into());
-        }
-        let index = out
-            .find("</keyboard>")
-            .ok_or("Missing Openbox keyboard section")?;
-        out.insert_str(index, block);
-    }
-    Ok(out)
-}
 // Only the Print and Start groups can belong to this receipt. Other owners
 // (including the file manager) may have changed the same LXQt file since.
 fn shortcut_group<'a>(text: &'a str, key: &str) -> Result<Option<(usize, &'a str)>> {
@@ -694,25 +584,10 @@ pub fn transition(
     current: &Value,
     from: &Value,
     to: &Value,
-    workspace: bool,
     row: &Value,
 ) -> Result<Value> {
     if current == to || current == from {
         return Ok(to.clone());
-    }
-    if key == OLD_RC
-        && current["exists"] == true
-        && (current["mode"] == from["mode"] || current["mode"] == to["mode"] || from == &absent())
-    {
-        let out = edit_old_rc(
-            &snapshot_text(current)?,
-            &snapshot_text(from)?,
-            &snapshot_text(to)?,
-        )?;
-        return Ok(present(
-            out.as_bytes(),
-            current["mode"].as_u64().unwrap() as u32,
-        ));
     }
     if matches!(key, SESSION | xfconf::FILE | KEYS)
         && current["exists"] == true
@@ -741,7 +616,7 @@ pub fn transition(
             }
             patched = transition_path(&patched, &from, &to)?;
         } else {
-            for &(k, _, _) in wm_props(workspace) {
+            for &(k, _, _) in wm_props(false) {
                 let value = xfconf::property(&c, k)?;
                 let target = xfconf::property(&to, k)?;
                 if value != target && value != xfconf::property(&from, k)? {
@@ -764,13 +639,7 @@ pub fn transition(
     }
     Err(format!("Launcher edited elsewhere: {key}").into())
 }
-pub fn desired(
-    entry: Entry,
-    home: &Path,
-    bin: &Path,
-    original: &Value,
-    workspace: bool,
-) -> Result<Value> {
+pub fn desired(entry: Entry, home: &Path, bin: &Path, original: &Value) -> Result<Value> {
     let mode = original["mode"].as_u64().unwrap_or(0o644) as u32;
     if entry.name == crate::appearance_upgrade::ENTRY && original != &absent() {
         return Err("Preserving existing appearance autostart".into());
@@ -794,25 +663,13 @@ pub fn desired(
     }
     if entry.name == xfconf::FILE {
         let mut xml = snapshot_text(original)?;
-        for &(k, ty, v) in wm_props(workspace) {
+        for &(k, ty, v) in wm_props(false) {
             xml = xfconf::with_property(&xml, k, ty, Some(v))?;
         }
         return Ok(present(xml.as_bytes(), mode));
     }
     let ex = bin.join(entry.exe);
     let exe = executable(&ex)?;
-    if matches!(entry.name, UPDATE_COMMAND | REMOVE_COMMAND) {
-        if original != &absent() {
-            return Err(format!("Preserving existing maintenance command: {}", entry.name).into());
-        }
-        let loader = bin.join("doroshell-route");
-        executable(&loader)?;
-        // Without an explicit channel, maintenance follows the selected runtime's release receipt.
-        return Ok(present(
-            &native_route(&loader, &[exe.into(), entry.option.into()])?,
-            0o755,
-        ));
-    }
     let raw = match entry.name {
         DESKTOP => {
             const DEFAULT:&str="[Desktop Entry]\nType=Application\nName=DoroShell desktop\nOnlyShowIn=LXQt;\nX-LXQt-Module=true\nExec=pcmanfm-qt --desktop --profile=lxqt\n";

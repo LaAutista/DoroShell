@@ -25,16 +25,14 @@ pub const PANEL: &str = ".config/doroshell/panel.conf";
 const STOCK: &str = ".config/lxqt/panel.conf";
 pub const SHORTCUT: &str = ".config/lxqt/globalkeyshortcuts.conf";
 pub const MIME: &str = ".config/mimeapps.list";
-pub const OPENBOX: &str = ".config/openbox/rc.xml";
 const GLASS: &str = ".config/doroshell/wallpaper-glass.json";
 const CLIP: &str = ".config/autostart/doroshell-clipboard.desktop";
 pub const WORKSPACE_LOGIN: &str = ".config/autostart/doroshell-workspace-count.desktop";
 pub const CLIP_ENTRY: &str = ".local/share/applications/doroshell-clipboard.desktop";
 pub type Data = BTreeMap<&'static str, Option<Vec<u8>>>;
 
-pub fn paths(module: &str, openbox: bool) -> &'static [&'static str] {
+pub fn paths(module: &str) -> &'static [&'static str] {
     match module {
-        "single-desktop" if openbox => &[OPENBOX],
         "single-desktop" => &[xfconf::FILE, WORKSPACE_LOGIN],
         "wallpaper-glass" => &[GLASS],
         "taskbar" => &[STOCK],
@@ -49,7 +47,7 @@ pub fn paths(module: &str, openbox: bool) -> &'static [&'static str] {
     }
 }
 pub fn inherited(name: &str) -> bool {
-    matches!(name, OPENBOX | SHORTCUT | STOCK)
+    matches!(name, SHORTCUT | STOCK)
 }
 pub(crate) fn groups(s: &str) -> Result<Vec<&str>> {
     let mut out = Vec::new();
@@ -132,25 +130,10 @@ pub(crate) fn ini_edit(file: &'static str, group: &str, key: &str, value: Value)
         desired: value,
     }
 }
-pub fn edits(
-    home: &Path,
-    module: &str,
-    openbox: bool,
-    o: &Value,
-    base: &Data,
-) -> Result<Vec<Edit>> {
+pub fn edits(home: &Path, module: &str, o: &Value, base: &Data) -> Result<Vec<Edit>> {
     let mut out = Vec::new();
     match module {
         "file-manager" => return crate::folders::edits(home, o, base),
-        "single-desktop" if openbox => {
-            for key in ["number", "firstdesk"] {
-                out.push(Edit {
-                    file: OPENBOX,
-                    key: Key::Openbox(key),
-                    desired: json!("1"),
-                });
-            }
-        }
         "single-desktop" => {
             out.push(Edit {
                 file: xfconf::FILE,
@@ -178,7 +161,7 @@ pub fn edits(
             }
         }
         "kate" | "dolphin" => {
-            for f in paths(module, false) {
+            for f in paths(module) {
                 out.push(ini_edit(
                     f,
                     "Default Applications",
@@ -192,7 +175,7 @@ pub fn edits(
             }
         }
         "dolphin-dark" | "kate-dark" => out.push(ini_edit(
-            paths(module, false)[0],
+            paths(module)[0],
             "UiSettings",
             "ColorScheme",
             json!("BreezeDark"),

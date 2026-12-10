@@ -114,20 +114,6 @@ fn fresh_native_desktop_registers_a_quoted_restore_and_preserves_saved_choices()
     assert!(j["files"].get(PREFS).is_none());
     h.setup(&["--desktop", "--apply"], true)?;
     assert_eq!(h.journal()?, j);
-    h.setup(&["--restore-rc2-display"], true)?;
-    assert_eq!(read(&h.home.join(LOGIN))?, absent());
-    let old = h.journal()?;
-    assert_eq!(
-        old["files"].as_object().unwrap().keys().collect::<Vec<_>>(),
-        vec![DESKTOP]
-    );
-    h.prefs()?;
-    let old_raw = read(&h.home.join(RECEIPT))?;
-    h.setup(&["--desktop", "--apply"], true)?;
-    h.verify_entry()?;
-    h.setup(&["--restore-rc2-display"], true)?;
-    assert_eq!(read(&h.home.join(RECEIPT))?, old_raw);
-    h.setup(&["--desktop", "--apply"], true)?;
     h.setup(&["--desktop", "--undo"], true)?;
     for n in [RECEIPT, LOGIN, DESKTOP] {
         assert_eq!(read(&h.home.join(n))?, absent());
@@ -149,11 +135,9 @@ fn owned_entry_conflict_refuses_the_whole_operation_and_preserves_user_files() -
     let desktop = read(&h.home.join(DESKTOP))?;
     let journal = read(&h.home.join(RECEIPT))?;
     atomic(&h.home.join(LOGIN), personal, 0o640)?;
-    for args in [vec!["--desktop", "--undo"], vec!["--restore-rc2-display"]] {
-        h.setup(&args, false)?;
-        assert_eq!(read(&h.home.join(RECEIPT))?, journal);
-        assert_eq!(read(&h.home.join(DESKTOP))?, desktop);
-    }
+    h.setup(&["--desktop", "--undo"], false)?;
+    assert_eq!(read(&h.home.join(RECEIPT))?, journal);
+    assert_eq!(read(&h.home.join(DESKTOP))?, desktop);
     files::write(&h.home.join(LOGIN), &managed)?;
     h.setup(&["--desktop", "--undo"], true)?;
     // If the same launch command pre-existed, its bytes/mode are the original owner's.
@@ -164,70 +148,19 @@ fn owned_entry_conflict_refuses_the_whole_operation_and_preserves_user_files() -
     h.prefs()
 }
 #[test]
-fn interrupted_native_conversion_and_downgrade_recover_from_either_file_state() -> Result<()> {
+fn converted_receipt_drops_its_archived_rc2_record_and_recovers() -> Result<()> {
     let h = Fx::new()?;
     h.setup(&["--desktop", "--apply"], true)?;
-    h.setup(&["--restore-rc2-display"], true)?;
-    let rc2 = read(&h.home.join(RECEIPT))?;
-    h.setup(&["--desktop", "--apply"], true)?;
-    let installed = h.journal()?;
-    assert_eq!(installed["legacy"], rc2);
-    for (phase, subcommand) in [
-        ("applying", "--recover"),
-        ("restoring-rc2", "--restore-rc2-display"),
-    ] {
-        let mut j = installed.clone();
-        j["phase"] = json!(phase);
-        atomic(&h.home.join(RECEIPT), &serde_json::to_vec(&j)?, 0o600)?;
-        files::write(&h.home.join(LOGIN), &absent())?;
-        let args = if phase == "applying" {
-            vec!["--desktop", subcommand]
-        } else {
-            vec![subcommand]
-        };
-        h.setup(&args, true)?;
-        if phase == "applying" {
-            h.verify_entry()?;
-        } else {
-            assert_eq!(read(&h.home.join(RECEIPT))?, rc2);
-        }
-    }
-    h.prefs()
-}
-
-#[test]
-#[ignore = "requires RC2 binaries plus the Rust core; uses only temporary homes"]
-fn real_rc2_display_only_update_and_rollback() -> Result<()> {
-    let old =
-        PathBuf::from(env::var_os("DOROSHELL_TEST_RC2_BIN").ok_or("Set DOROSHELL_TEST_RC2_BIN")?);
-    let new_core = PathBuf::from(
-        env::var_os("DOROSHELL_TEST_RUST_CORE").ok_or("Set DOROSHELL_TEST_RUST_CORE")?,
-    );
-    let h = Fx::new()?;
-    let swap = |src: &Path, dst: &str| -> Result<()> {
-        let next = h.bin.join("swap");
-        fs::copy(src, &next)?;
-        fs::rename(next, h.bin.join(dst))?;
-        Ok(())
-    };
-    swap(&old.join("doroshell-setup"), "doroshell-setup")?;
-    swap(&old.join("doroshell-core"), "doroshell-core")?;
-    h.run("doroshell-core", &["--apply", "--modules", "display"], true)?;
-    let old_record = read(&h.home.join(RECEIPT))?;
-    assert_eq!(read(&h.home.join(LOGIN))?, absent());
-    swap(
-        Path::new(env!("CARGO_BIN_EXE_doroshell-setup")),
-        "doroshell-setup",
-    )?;
-    swap(&new_core, "doroshell-core")?;
-    h.run("doroshell-core", &["--refresh"], true)?;
+    let mut j = h.journal()?;
+    let old = json!({"version":1,"phase":"installed","files":{DESKTOP:j["files"][DESKTOP]}});
+    j["legacy"] = present(&serde_json::to_vec(&old)?, 0o600);
+    j["phase"] = json!("applying");
+    atomic(&h.home.join(RECEIPT), &serde_json::to_vec(&j)?, 0o600)?;
+    files::write(&h.home.join(LOGIN), &absent())?;
+    h.setup(&["--desktop", "--recover"], true)?;
     h.verify_entry()?;
-    h.setup(&["--restore-rc2-display"], true)?;
-    assert_eq!(read(&h.home.join(RECEIPT))?, old_record);
-    swap(&old.join("doroshell-setup"), "doroshell-setup")?;
-    swap(&old.join("doroshell-core"), "doroshell-core")?;
-    h.run("doroshell-core", &["--refresh"], true)?;
-    h.run("doroshell-core", &["--remove"], true)?;
+    assert!(h.journal()?.get("legacy").is_none());
+    h.setup(&["--desktop", "--undo"], true)?;
     for n in [RECEIPT, LOGIN, DESKTOP] {
         assert_eq!(read(&h.home.join(n))?, absent());
     }
@@ -287,47 +220,29 @@ exit 1
 
 #[test]
 #[ignore = "set DOROSHELL_TEST_MODULES to the compiled doroshell-modules"]
-fn fresh_and_migrated_desktops_register_and_release_folder_defaults() -> Result<()> {
-    for migrated in [false, true] {
-        let h = Fx::new()?;
-        let modules = env::var_os("DOROSHELL_TEST_MODULES").ok_or("Set DOROSHELL_TEST_MODULES")?;
-        fs::copy(modules, h.bin.join("doroshell-modules"))?;
-        let register = |verb: &str| -> Result<()> {
-            if migrated {
-                doroshell_setup::cli::migration_registration(
-                    &h.home,
-                    &h.bin,
-                    "display-restore",
-                    verb,
-                )
-            } else {
-                h.setup(&["--desktop", &format!("--{verb}")], true)
-            }
-        };
-        let mime = h.home.join(".config/mimeapps.list");
-        let keys = h.home.join(".config/lxqt/globalkeyshortcuts.conf");
-        let saved_keys = b"[Print.8]\nEnabled=true\nExec=screengrab, -f\n";
-        atomic(&keys, saved_keys, 0o640)?;
-        // Start with an existing desktop receipt on the migrated leg to test repair on update.
-        if migrated {
-            register("apply")?;
-            assert!(!mime.exists());
-        }
-        fs::write(h.bin.join("../.doroshell-folder-defaults-v1"), b"1\n")?;
-        register("plan")?;
-        assert!(!mime.exists());
-        register("apply")?;
-        register("recover")?;
-        register("apply")?;
-        assert!(fs::read_to_string(&mime)?
-            .contains("inode/directory=org.kde.dolphin.desktop;pcmanfm-qt.desktop;"));
-        assert_eq!(
-            fs::read_to_string(&keys)?.matches("[Meta%2BE.1]").count(),
-            1
-        );
-        register("undo")?;
-        assert!(!mime.exists());
-        assert_eq!(read(&keys)?, present(saved_keys, 0o640));
-    }
+fn fresh_desktop_registers_and_releases_folder_defaults() -> Result<()> {
+    let h = Fx::new()?;
+    let modules = env::var_os("DOROSHELL_TEST_MODULES").ok_or("Set DOROSHELL_TEST_MODULES")?;
+    fs::copy(modules, h.bin.join("doroshell-modules"))?;
+    let register = |verb: &str| h.setup(&["--desktop", &format!("--{verb}")], true);
+    let mime = h.home.join(".config/mimeapps.list");
+    let keys = h.home.join(".config/lxqt/globalkeyshortcuts.conf");
+    let saved_keys = b"[Print.8]\nEnabled=true\nExec=screengrab, -f\n";
+    atomic(&keys, saved_keys, 0o640)?;
+    fs::write(h.bin.join("../.doroshell-folder-defaults-v1"), b"1\n")?;
+    register("plan")?;
+    assert!(!mime.exists());
+    register("apply")?;
+    register("recover")?;
+    register("apply")?;
+    assert!(fs::read_to_string(&mime)?
+        .contains("inode/directory=org.kde.dolphin.desktop;pcmanfm-qt.desktop;"));
+    assert_eq!(
+        fs::read_to_string(&keys)?.matches("[Meta%2BE.1]").count(),
+        1
+    );
+    register("undo")?;
+    assert!(!mime.exists());
+    assert_eq!(read(&keys)?, present(saved_keys, 0o640));
     Ok(())
 }

@@ -16,9 +16,7 @@ bash -c 'f=$(mktemp) || exit 1; trap '\''rm -f -- "$f"'\'' EXIT; curl -fsSL http
 
 On a fresh CachyOS install in a terminal, you can also choose **Gamer Essentials**. Press Enter to skip it, or type `y` for OBS Studio, Steam, Discord, Signal, Stremio, Flatpak and Flathub. Steam needs an enabled multilib repository. Stremio uses Flathub if your repositories do not carry it. Updates remember your answer, and removing DoroShell leaves these apps installed.
 
-To update, run the same command again. It also upgrades 0.3.0-rc.2 and older installations, adding Rust and Xfwm4.
-
-The installation command also recognises an RC2 installation and migrates the launcher files it owns. Saved pins, recent programs and personal settings stay in the account. If migration reports an edited launcher or an unfinished RC2 transaction, it names the conflict. [RC2 migration and undo](native/migration/README.md)
+To update, run the same command again. DoroShell runs on Xfwm4 and no longer supports Openbox, so it does not upgrade DoroShell 0.3.0-rc.2, RC2 or an account migrated from RC2. Remove those first with their own remover, or with an older DoroShell release for a migrated account.
 
 To preview prerequisites before applying, use `--plan` in place of `--apply`. With several LXQt panels, add `--panel panel2` to choose your panel on first installation. Log in again when ready to start the new panel, desktop and background helpers.
 
@@ -34,13 +32,13 @@ For a smaller installation, add `--modules menu` to install Start by itself. The
 
 ## Recovery and removal
 
-If an installation is interrupted, rerun the installation command with `--recover` in place of `--apply`. To return a native upgrade to the previous runtime, run:
+If an installation is interrupted, rerun the installation command with `--recover` in place of `--apply`. To return a native upgrade to the previous runtime, run the command below. It cannot return to 0.3.0-rc.2.
 
 ```sh
 ~/.local/share/doroshell/native/current/bin/doroshell-maintenance rollback
 ```
 
-To remove the native configuration, run `~/.local/share/doroshell/native/current/bin/doroshell-maintenance remove`. On a migrated account this restores RC2 first; if RC2 had its own `doroshell-remove`, running it then removes RC2. Recovery checks the recorded files and reports conflicting personal edits.
+To remove the native configuration, run `~/.local/share/doroshell/native/current/bin/doroshell-maintenance remove`. Recovery checks the recorded files and reports conflicting personal edits.
 
 ## Building and testing
 

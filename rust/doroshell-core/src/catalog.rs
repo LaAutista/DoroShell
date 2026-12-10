@@ -3,6 +3,7 @@ use doroshell_setup::files::Result;
 
 pub const STATE: &str = ".local/state/doroshell-native";
 pub const RC: &str = ".config/openbox/rc.xml";
+pub const RETIRED: &str = "openbox-default";
 pub const PRESETS: [&str; 4] = ["windows", "polar", "heretic", "spring"];
 pub const NAMES: &[&str] = &[
     "core",
@@ -69,10 +70,6 @@ pub struct Stage {
 pub fn stage(name: &str) -> Result<Stage> {
     let mut receipt = format!("{STATE}/{name}.json");
     let (program, options) = match name {
-        "openbox-default" => {
-            receipt = RC.into();
-            ("", vec![])
-        }
         "update-command" | "remove-command" => {
             receipt = format!(".local/bin/doroshell-{}", name.split_once('-').unwrap().0);
             ("doroshell-maintenance", vec![])
@@ -139,10 +136,9 @@ pub fn wanted(mods: &[String]) -> Result<Vec<&'static str>> {
     let mut stages = vec![];
     for (conditions, steps) in [
         (
-            &["snapping", "theme", "single-desktop"][..],
-            &["openbox-default"][..],
-        ), // placeholder keeps v2 receipts readable by RC2
-        (&["maintenance"], &["update-command", "remove-command"]),
+            &["maintenance"][..],
+            &["update-command", "remove-command"][..],
+        ),
         (&["menu"], &["menu-entries", "recent"]),
         (
             &["clipboard", "default-clipboard-entry"],
@@ -166,8 +162,8 @@ pub fn wanted(mods: &[String]) -> Result<Vec<&'static str>> {
 }
 pub fn shared(name: &str) -> &'static [&'static str] {
     match name {
-        "session" => &["openbox", "shortcuts"],
-        "snap" | "theme" | "openbox-default" => &["openbox"],
+        "session" => &["xfwm4", "shortcuts"],
+        "snap" | "theme" => &["xfwm4"],
         "print-key" | "start-key" => &["shortcuts"],
         _ => &[],
     }

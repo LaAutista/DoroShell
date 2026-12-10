@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-//! RC2-compatible release and optional-layer journals. Callers hold update.lock.
+//! Release and optional-layer journals. Callers hold update.lock.
 use crate::cli::{panel_valid, revision, scope, BASE, OPTIONAL};
 use crate::io::{atomic_text, ensure_dir, read_text, remove_file, run, sync_dir};
 use crate::{Options, Result};
@@ -98,30 +98,29 @@ pub(super) fn migrated(home: &Path) -> bool {
     .any(|name| home.join(name).exists())
 }
 
-pub(super) fn deploy(current: &Path, o: &Options, mode: &str, legacy: bool) -> Result<()> {
-    let program = if legacy {
-        "bin/doroshell-migrate"
-    } else {
-        "bin/doroshell-core"
-    };
-    let mut cmd = Command::new(current.join(program));
-    let action = if legacy && mode == "remove" {
-        "undo"
-    } else {
-        mode
-    };
-    cmd.arg("--home").arg(&o.home).arg(format!("--{action}"));
+pub(super) const MIGRATED: &str = "This account still has DoroShell RC2 or an installation migrated from it, which needs Openbox. This release no longer supports Openbox. Remove RC2 with its own remover, or remove the migrated installation with an older DoroShell release, first.";
+const OPENBOX: &str = "This installation includes DoroShell 0.3.0-rc.2, which runs on Openbox. This release no longer supports Openbox. Remove it with that release's own remover first.";
+
+/// Refuses any selected runtime from before the Xfwm4 rewrite.
+pub(super) fn require_xfwm4(runtimes: &[&Path]) -> Result<()> {
+    for runtime in runtimes {
+        if selected(runtime)?.is_some() && !marked(runtime, SESSION)? {
+            return Err(OPENBOX.into());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn deploy(current: &Path, o: &Options, mode: &str) -> Result<()> {
+    let mut cmd = Command::new(current.join("bin/doroshell-core"));
+    cmd.arg("--home").arg(&o.home).arg(format!("--{mode}"));
     if !o.panel.is_empty() && matches!(mode, "plan" | "apply" | "refresh") {
         cmd.arg("--panel").arg(&o.panel);
     }
-    if !legacy && !o.base.is_empty() && matches!(mode, "apply" | "plan" | "refresh" | "remove") {
+    if !o.base.is_empty() && matches!(mode, "apply" | "plan" | "refresh" | "remove") {
         cmd.arg("--modules").args(&o.base);
     }
-    run(&mut cmd)?;
-    if legacy && mode == "remove" {
-        println!("Restored the previous RC2 installation.");
-    }
-    Ok(())
+    run(&mut cmd)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -259,7 +258,6 @@ pub(super) struct Change {
     pub previous: String,
     pub stage: String,
     pub refresh: bool,
-    pub legacy: bool,
     pub panel: String,
     pub extras: Vec<String>,
     pub base: Vec<String>,
@@ -267,11 +265,10 @@ pub(super) struct Change {
 
 pub(super) fn record(p: &Change) -> String {
     let mut head = format!(
-        "{} {} {} {} {}",
+        "{} {} {} core {}",
         p.previous,
         p.stage,
         if p.refresh { "refresh" } else { "apply" },
-        if p.legacy { "migrate" } else { "core" },
         if p.panel.is_empty() { "-" } else { &p.panel }
     );
     for extra in &p.extras {
@@ -305,8 +302,8 @@ pub(super) fn change(text: &str) -> Result<Change> {
         || !build_id(stage)
         || !matches!(mode, "apply" | "refresh")
         || (mode == "refresh" && previous == "none")
-        || !matches!(target, "core" | "migrate")
-        || (panel != "-" && (target == "migrate" || !panel_valid(panel)))
+        || target != "core"
+        || (panel != "-" && !panel_valid(panel))
     {
         return Err("Invalid release transaction".into());
     }
@@ -315,7 +312,6 @@ pub(super) fn change(text: &str) -> Result<Change> {
         previous: previous.into(),
         stage: stage.into(),
         refresh: mode == "refresh",
-        legacy: target == "migrate",
         panel: if panel == "-" {
             String::new()
         } else {
@@ -433,11 +429,10 @@ fn base_transaction(
     Ok(())
 }
 
+/// Written by every runtime since the Xfwm4 rewrite; DoroShell 0.3.0-rc.2 lacks it.
 const SESSION: &str = ".doroshell-rust-session-v1";
-const DISPLAY_RESTORE: &str = ".doroshell-display-restore-v1";
 const APPEARANCE: &str = ".doroshell-appearance-upgrade-v1";
 const FOLDERS: &str = ".doroshell-folder-defaults-v1";
-const THEME: &str = ".doroshell-rust-theme-v1";
 fn marked(runtime: &Path, name: &str) -> Result<bool> {
     match read_text(&runtime.join(name))?.as_deref() {
         Some("1\n") => Ok(true),
@@ -456,37 +451,6 @@ fn setup(rust: &Path, o: &Options, action: &str) -> Command {
     cmd
 }
 
-fn supports_migrated_commands(runtime: &Path, home: &Path) -> Result<bool> {
-    let probe = Command::new(runtime.join("bin/doroshell-migrate"))
-        .arg("--capabilities")
-        .env("HOME", home)
-        .output()?;
-    match probe.status.code() {
-        Some(0) => Ok(probe
-            .stdout
-            .split(u8::is_ascii_whitespace)
-            .any(|cap| cap == b"maintenance-commands-v1")),
-        Some(1 | 2) => Ok(false), // The previous CLI rejects an unknown option.
-        _ => Err(format!("Cannot check the target migration helper: {}", probe.status).into()),
-    }
-}
-
-// Release the new registrations before the exchange. Even an older maintenance
-// binary can then finish a switch interrupted immediately after the exchange.
-fn handoff_commands(home: &Path, source: &Path, target: &Path) -> Result<()> {
-    let state = home.join(".local/state/doroshell-native");
-    if (!state.join("migration-update.json").try_exists()?
-        && !state.join("migration-remove.json").try_exists()?)
-        || supports_migrated_commands(target, home)?
-    {
-        return Ok(());
-    }
-    run(Command::new(source.join("bin/doroshell-migrate"))
-        .arg("--release-commands")
-        .arg("--home")
-        .arg(home))
-}
-
 // Restore any work performed while the original executable was still selected.
 fn cancel_stage(root: &Path, p: &Change, o: &Options) -> Result<()> {
     let current = root.join("current");
@@ -496,47 +460,10 @@ fn cancel_stage(root: &Path, p: &Change, o: &Options) -> Result<()> {
     if selected(&staged)?.as_ref() != Some(&p.release) {
         return Err("Cannot cancel this switch: staged release changed".into());
     }
-    if downgrade(&current, &staged, SESSION)? {
-        run(&mut setup(&current, o, "--cancel-rc2-session"))?;
-    }
-    if downgrade(&current, &staged, THEME)? {
-        run(setup(&current, o, "--cancel-rc2-theme")
-            .arg("--target-runtime")
-            .arg(&staged))?;
-    }
-    switch_workspace(&staged, &current, o, "--prepare-session")?;
-    let restore_commands = p.legacy
-        && o.home
-            .join(".local/state/doroshell-native/migration.json")
-            .is_file()
-        && supports_migrated_commands(&current, &o.home)?
-        && !supports_migrated_commands(&staged, &o.home)?;
-    if restore_commands
-        || downgrade(&current, &staged, SESSION)?
-        || downgrade(&current, &staged, DISPLAY_RESTORE)?
-        || downgrade(&current, &staged, APPEARANCE)?
-        || downgrade(&current, &staged, FOLDERS)?
-    {
-        deploy(&current, o, "recover", p.legacy)?;
-        deploy(&current, o, "refresh", p.legacy)?;
-    }
-    switch_workspace(&staged, &current, o, "--finish-session")
-}
-
-fn finish_handoff(parked: &Path, current: &Path, o: &Options) -> Result<()> {
-    if downgrade(parked, current, SESSION)?
-        && o.home
-            .join(".local/state/doroshell-native/rc2-session-reapply.json")
-            .try_exists()?
-    {
-        run(setup(parked, o, "--finish-rc2-session")
-            .arg("--target-bin")
-            .arg(current.join("bin")))?;
-    }
-    if downgrade(parked, current, THEME)? {
-        run(setup(parked, o, "--finish-rc2-theme")
-            .arg("--target-runtime")
-            .arg(current))?;
+    require_xfwm4(&[&current, &staged])?;
+    if downgrade(&current, &staged, APPEARANCE)? || downgrade(&current, &staged, FOLDERS)? {
+        deploy(&current, o, "recover")?;
+        deploy(&current, o, "refresh")?;
     }
     Ok(())
 }
@@ -547,45 +474,10 @@ pub(super) fn prepare_pending_removal(
     o: &Options,
     active: &Selection,
 ) -> Result<()> {
-    if p.previous == "none" || p.previous == p.release.id {
+    if p.previous == "none" || p.previous == p.release.id || active.id != p.previous {
         return Ok(());
     }
-    if active.id == p.previous {
-        return cancel_stage(root, p, o);
-    }
-    let dir = root.join(&p.stage);
-    ensure_dir(&dir, false)?;
-    let parked = dir.join("activation");
-    if selected(&parked)?.is_none_or(|s| s.id != p.previous) {
-        return Err("Cannot complete release handoff: previous build unavailable".into());
-    }
-    finish_handoff(&parked, &root.join("current"), o)
-}
-
-// An existing single-desktop selection owns a value in a different WM configuration
-// on either side of the Rust transition. Use the helper that understands both receipts.
-fn switch_workspace(source: &Path, target: &Path, o: &Options, phase: &str) -> Result<()> {
-    let receipt = o
-        .home
-        .join(".local/state/doroshell-native/modules/single-desktop.json");
-    if !receipt.try_exists()? {
-        return Ok(());
-    }
-    let source_rust = marked(source, SESSION)?;
-    let target_rust = marked(target, SESSION)?;
-    if source_rust == target_rust {
-        return Ok(());
-    }
-    let rust = if source_rust { source } else { target };
-    if !marked(rust, ".doroshell-rust-modules-v1")? {
-        return Ok(());
-    }
-    run(Command::new(rust.join("bin/doroshell-modules"))
-        .arg("single-desktop")
-        .arg(phase)
-        .arg(if target_rust { "xfwm4" } else { "openbox" })
-        .arg("--home")
-        .arg(&o.home))
+    cancel_stage(root, p, o)
 }
 
 pub(super) fn resume(root: &Path, options: &Options) -> Result<()> {
@@ -597,6 +489,7 @@ pub(super) fn resume(root: &Path, options: &Options) -> Result<()> {
     o.panel.clone_from(&p.panel);
     o.base.clone_from(&p.base);
     let current = root.join("current");
+    require_xfwm4(&[&current])?;
     let active = selected(&current)?;
     if active.as_ref() != Some(&p.release) {
         if active.as_ref().map_or("none", |s| &s.id) != p.previous {
@@ -608,14 +501,9 @@ pub(super) fn resume(root: &Path, options: &Options) -> Result<()> {
         if selected(&next)?.as_ref() != Some(&p.release) {
             return Err("Incomplete staged runtime; preserving current build".into());
         }
-        if p.legacy && p.previous != "none" {
-            handoff_commands(&o.home, &current, &next)?;
-        }
+        require_xfwm4(&[&next])?;
         if p.stage != p.release.id {
             remove_options(root, &o, Some(&p.previous), None)?;
-        }
-        if p.previous != "none" {
-            switch_workspace(&current, &next, &o, "--prepare-session")?;
         }
         if p.previous != "none" {
             if downgrade(&current, &next, APPEARANCE)? {
@@ -632,41 +520,14 @@ pub(super) fn resume(root: &Path, options: &Options) -> Result<()> {
                         .arg(&o.home))?;
                 }
             }
-            if downgrade(&current, &next, THEME)? {
-                run(setup(&current, &o, "--prepare-rc2-theme")
-                    .arg("--target-runtime")
-                    .arg(&next))?;
-            }
-            if downgrade(&current, &next, SESSION)? {
-                run(&mut setup(&current, &o, "--restore-rc2-session"))?;
-            }
-            if downgrade(&current, &next, DISPLAY_RESTORE)? {
-                run(&mut setup(&current, &o, "--restore-rc2-display"))?;
-            }
         }
         exchange(&next, &current)?;
     }
-    let parked = root.join(&p.stage).join("activation");
-    let switched = p.previous != "none" && p.previous != p.release.id;
-    if switched {
-        if selected(&parked)?.is_none_or(|s| s.id != p.previous) {
-            return Err("Cannot finish the switch: previous build unavailable".into());
-        }
-        finish_handoff(&parked, &current, &o)?;
-    }
     base_transaction(root, &o, &pending, &p.base, &[], || {
-        if p.refresh {
-            // A previous refresh may have stopped inside its recorded base step.
-            deploy(&current, &o, "recover", p.legacy)?;
-            deploy(&current, &o, "refresh", p.legacy)
-        } else {
-            deploy(&current, &o, "recover", p.legacy)?;
-            deploy(&current, &o, "apply", p.legacy)
-        }
+        // A previous refresh may have stopped inside its recorded base step.
+        deploy(&current, &o, "recover")?;
+        deploy(&current, &o, if p.refresh { "refresh" } else { "apply" })
     })?;
-    if switched {
-        switch_workspace(&parked, &current, &o, "--finish-session")?;
-    }
     add_options(root, &o, &p.release.id, &p.extras)?;
     if p.previous != p.release.id {
         atomic_text(&root.join("last-switch"), &pending)?;
@@ -722,7 +583,7 @@ pub(super) fn rollback(root: &Path, o: &Options) -> Result<()> {
                 return Err("Finish the earlier optional transaction before rollback".into());
             }
             if phase == "base" {
-                deploy(&current, o, "recover", p.legacy)?;
+                deploy(&current, o, "recover")?;
             }
             for c in selections(root)? {
                 if !c.pending && overlaps(&c.name, &p.base, &[]) {
@@ -739,7 +600,6 @@ pub(super) fn rollback(root: &Path, o: &Options) -> Result<()> {
         previous: p.release.id,
         stage: p.stage,
         refresh: true,
-        legacy: p.legacy,
         panel: String::new(),
         extras: Vec::new(),
         base: Vec::new(),
@@ -749,33 +609,20 @@ pub(super) fn rollback(root: &Path, o: &Options) -> Result<()> {
     resume(root, o)
 }
 
-pub(super) fn begin_removal(
-    root: &Path,
-    active: &Selection,
-    legacy: bool,
-    o: &Options,
-) -> Result<()> {
+pub(super) fn begin_removal(root: &Path, active: &Selection, o: &Options) -> Result<()> {
     let data = if o.explicit_scope {
-        if legacy {
-            return Err("RC2 partial removal requires its original installer".into());
-        }
         let partial = Change {
             release: active.clone(),
             previous: active.id.clone(),
             stage: active.id.clone(),
             refresh: true,
-            legacy: false,
             panel: String::new(),
             extras: o.extras.clone(),
             base: scope(o, true),
         };
         format!("partial\n{}", record(&partial))
     } else {
-        format!(
-            "{} {}\n",
-            active.id,
-            if legacy { "migrate" } else { "core" }
-        )
+        format!("{} core\n", active.id)
     };
     atomic_text(&root.join("removing"), &data)?;
     sync_dir(root)
@@ -789,7 +636,6 @@ pub(super) fn finish_removal(root: &Path, options: &Options, active: &Selection)
     if let Some(text) = state.strip_prefix("partial\n") {
         let p = change(text)?;
         if &p.release != active
-            || p.legacy
             || p.previous != active.id
             || p.stage != active.id
             || !p.refresh
@@ -802,17 +648,16 @@ pub(super) fn finish_removal(root: &Path, options: &Options, active: &Selection)
         base_transaction(root, &o, &state, &p.base, &p.extras, || {
             remove_options(root, &o, None, Some(&p.extras))?;
             if o.base != ["none"] {
-                deploy(&root.join("current"), &o, "remove", false)?;
+                deploy(&root.join("current"), &o, "remove")?;
             }
             Ok(())
         })?;
     } else {
-        let legacy = state == format!("{} migrate\n", active.id);
-        if !legacy && state != format!("{} core\n", active.id) {
+        if state != format!("{} core\n", active.id) {
             return Err("Release changed during removal".into());
         }
         remove_options(root, &o, None, None)?;
-        deploy(&root.join("current"), &o, "remove", legacy)?;
+        deploy(&root.join("current"), &o, "remove")?;
     }
     remove_file(&root.join("pending"))?;
     remove_file(&root.join("removing"))?;
@@ -865,12 +710,12 @@ mod tests {
         fs::create_dir_all(dir.join("bin")).unwrap();
         symlink(core, dir.join("bin/doroshell-core")).unwrap();
         fs::write(dir.join(".doroshell-release"), encode(next)).unwrap();
+        fs::write(dir.join(SESSION), "1\n").unwrap();
         let pending = Change {
             release: next.clone(),
             previous: previous.map_or("none", |p| &p.id).into(),
             stage: next.id.clone(),
             refresh: previous.is_some(),
-            legacy: false,
             panel: String::new(),
             extras: vec![],
             base: vec![],
@@ -883,7 +728,7 @@ mod tests {
     }
 
     #[test]
-    fn rc2_receipt_bytes_and_optional_scope_are_strict() {
+    fn release_receipt_bytes_and_optional_scope_are_strict() {
         let old = release("build-A1b2C3", "stable");
         let body = "0123456789abcdef0123456789abcdef01234567\nstable\nbuild-A1b2C3\n";
         let text = format!(
@@ -1000,120 +845,44 @@ printf '%s\n' "$2" >> "$6/folder-calls"
     }
 
     #[test]
-    fn rollback_restores_rc2_session_before_exchanging_only_across_formats() {
-        for pred_is_rust in [false, true] {
-            let home = Home::new();
-            let root = &home.0;
-            let o = home.options();
-            let one = release("build-ABC123", "stable");
-            let two = release("build-ABC456", "development");
-            let marker = ".doroshell-rust-session-v1";
-            stage(root, &one, None, "/usr/bin/true");
-            if pred_is_rust {
-                fs::write(root.join(&one.id).join("activation").join(marker), "1\n").unwrap();
-            }
-            resume(root, &o).unwrap();
-            stage(root, &two, Some(&one), "/usr/bin/true");
-            let next = root.join(&two.id).join("activation");
-            fs::write(next.join(marker), "1\n").unwrap();
-            program(&next.join("bin/doroshell-setup"),
-                "#!/bin/sh\nset -eu\ntest \"$1\" = --restore-rc2-session && test \"$2\" = --home || exit 2\nprintf 'restore\\n' >> \"$3/calls\"\ntest -f \"$3/ready\"\n");
-            resume(root, &o).unwrap();
-            let current = root.join("current");
-            if !pred_is_rust {
-                assert!(rollback(root, &o).is_err());
-                assert_eq!(selected(&current).unwrap(), Some(two.clone()));
-                assert_eq!(selected(&next).unwrap(), Some(one.clone()));
-                assert!(root.join("pending").exists());
-                fs::write(root.join("ready"), "").unwrap();
-                resume(root, &o).unwrap();
-                assert_eq!(
-                    fs::read_to_string(root.join("calls")).unwrap(),
-                    "restore\nrestore\n"
-                );
-            } else {
-                rollback(root, &o).unwrap();
-                assert!(!root.join("calls").exists());
-            }
-            assert_eq!(selected(&current).unwrap(), Some(one));
-            assert_eq!(selected(&next).unwrap(), Some(two));
-            assert!(!root.join("pending").exists());
-        }
-    }
-
-    #[test]
-    fn interrupted_theme_downgrade_can_be_cancelled_before_exchange_or_finished_afterwards() {
-        for cancel in [true, false] {
-            let home = Home::new();
-            let root = &home.0;
-            let o = home.options();
-            let rust = release("build-000001", "development");
-            let cpp = release("build-000002", "development");
-            stage(root, &rust, None, "/usr/bin/true");
-            let dir = root.join(&rust.id).join("activation");
-            for name in [SESSION, THEME] {
-                fs::write(dir.join(name), "1\n").unwrap();
-            }
-            program(
-                &dir.join("bin/doroshell-setup"),
-                r#"#!/bin/sh
-set -eu
-current=$(tail -1 "$3/current/.doroshell-release")
-printf '%s %s\n' "$1" "$current" >> "$3/actions"
-if [ "$1" = --restore-rc2-session ]; then test -f "$3/ready"; fi
-"#,
-            );
-            resume(root, &o).unwrap();
-            stage(root, &cpp, Some(&rust), "/usr/bin/true");
-            assert!(resume(root, &o).is_err());
-            assert_eq!(selected(&root.join("current")).unwrap(), Some(rust.clone()));
-            if cancel {
-                rollback(root, &o).unwrap();
-                assert_eq!(selected(&root.join("current")).unwrap(), Some(rust));
-            } else {
-                fs::write(root.join("ready"), "").unwrap();
-                resume(root, &o).unwrap();
-                assert_eq!(selected(&root.join("current")).unwrap(), Some(cpp));
-            }
-            assert!(!root.join("pending").exists());
-            let log = fs::read_to_string(root.join("actions")).unwrap();
-            assert!(log.starts_with(
-                "--prepare-rc2-theme build-000001\n--restore-rc2-session build-000001\n"
-            ));
-            if cancel {
-                assert!(log.ends_with(
-                    "--cancel-rc2-session build-000001\n--cancel-rc2-theme build-000001\n"
-                ));
-            } else {
-                assert!(log.ends_with("--finish-rc2-theme build-000002\n"));
-            }
-        }
-    }
-
-    #[test]
-    fn workspace_migration_surrounds_the_release_exchange_in_both_directions() {
+    fn openbox_runtime_is_never_selected_or_replaced() {
         let home = Home::new();
         let root = &home.0;
         let o = home.options();
         let one = release("build-000001", "stable");
         let two = release("build-000002", "stable");
+        // Updating to a runtime without the Xfwm4 marker, or cancelling that update.
         stage(root, &one, None, "/usr/bin/true");
         resume(root, &o).unwrap();
-        let receipts = root.join(".local/state/doroshell-native/modules");
-        fs::create_dir_all(&receipts).unwrap();
-        fs::write(receipts.join("single-desktop.json"), "fixture").unwrap();
         stage(root, &two, Some(&one), "/usr/bin/true");
-        let staged = root.join(&two.id).join("activation");
-        for marker in [".doroshell-rust-session-v1", ".doroshell-rust-modules-v1"] {
-            fs::write(staged.join(marker), "1\n").unwrap();
-        }
-        program(&staged.join("bin/doroshell-modules"),
-            "#!/bin/sh\nset -eu\ntest \"$1\" = single-desktop && test \"$4\" = --home\nprintf '%s %s %s\\n' \"$2\" \"$3\" \"$(tail -1 \"$5/current/.doroshell-release\")\" >> \"$5/calls\"\n");
-        program(&staged.join("bin/doroshell-setup"), "#!/bin/sh\nexit 0\n");
+        let next = root.join(&two.id).join("activation");
+        fs::remove_file(next.join(SESSION)).unwrap();
+        assert_eq!(resume(root, &o).unwrap_err().to_string(), OPENBOX);
+        assert!(rollback(root, &o).is_err());
+        assert_eq!(selected(&root.join("current")).unwrap(), Some(one.clone()));
+        fs::write(next.join(SESSION), "1\n").unwrap();
         resume(root, &o).unwrap();
-        rollback(root, &o).unwrap();
-        assert_eq!(fs::read_to_string(root.join("calls")).unwrap(),
-            "--prepare-session xfwm4 build-000001\n--finish-session xfwm4 build-000002\n--prepare-session openbox build-000002\n--finish-session openbox build-000001\n");
+        // Rolling back to such a runtime.
+        fs::remove_file(next.join(SESSION)).unwrap();
+        assert_eq!(rollback(root, &o).unwrap_err().to_string(), OPENBOX);
+        assert_eq!(selected(&root.join("current")).unwrap(), Some(two.clone()));
+        fs::remove_file(root.join("pending")).unwrap();
+        // A later refresh does not consult that parked predecessor.
+        let p = Change {
+            release: two.clone(),
+            previous: two.id.clone(),
+            stage: two.id.clone(),
+            refresh: true,
+            panel: String::new(),
+            extras: vec![],
+            base: vec![],
+        };
+        fs::write(root.join("pending"), record(&p)).unwrap();
+        resume(root, &o).unwrap();
+        // The selected runtime itself predates Xfwm4.
+        fs::remove_file(root.join("current").join(SESSION)).unwrap();
+        fs::write(root.join("pending"), record(&p)).unwrap();
+        assert_eq!(resume(root, &o).unwrap_err().to_string(), OPENBOX);
     }
 
     #[test]
@@ -1159,9 +928,7 @@ if [ "$1" = --restore-rc2-session ]; then test -f "$3/ready"; fi
         fs::write(root.join("optional-selections"), choices).unwrap();
         o.explicit_scope = true;
         o.base = vec!["screenshots".into()];
-        assert!(begin_removal(root, &release, true, &o).is_err());
-        assert!(!root.join("removing").exists());
-        begin_removal(root, &release, false, &o).unwrap();
+        begin_removal(root, &release, &o).unwrap();
         let saved = read_text(&root.join("removing")).unwrap().unwrap();
         assert!(
             saved.starts_with("partial\nbuild-abc123 build-abc123 refresh core - @screenshots\n")

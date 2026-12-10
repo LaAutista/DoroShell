@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-use crate::edits::{rc2_value, read_value, set_value};
+use crate::edits::{read_value, set_value};
 use crate::palette::{edits, edits_with, Edit, PRESETS, WM_THEME};
 use crate::{b64, unb64, Res};
 use serde_json::{json, Map, Value};
@@ -16,6 +16,8 @@ const LOCK: &str = ".local/state/doroshell/theme.lock";
 const FILE_LIMIT: usize = 16 * 1024 * 1024;
 const PENDING_LIMIT: usize = 64 * 1024 * 1024;
 const INVENTORY: &str = "Unexpected inventory in theme record.";
+const OPENBOX_RC: &str = ".config/openbox/rc.xml";
+const OPENBOX: &str = "This theme was installed by DoroShell 0.3.0-rc.2 for Openbox, which this release no longer supports. Remove it with that release first.";
 
 /// The window manager's selected theme, kept outside the file transaction.
 pub trait Wm {
@@ -293,14 +295,10 @@ pub fn entries(list: &[Edit], backup: &States) -> Res<Value> {
     Ok(Value::Array(all))
 }
 
-pub fn image(list: &[Edit], mut backup: States, legacy: bool) -> Res<States> {
+pub fn image(list: &[Edit], mut backup: States) -> Res<States> {
     for e in list {
         let state = backup.get_mut(&e.path).ok_or(INVENTORY)?;
-        state.bytes = if legacy {
-            rc2_value(e, state.bytes.as_deref(), &e.desired)?
-        } else {
-            set_value(e, state.bytes.as_deref(), Some(&e.desired))?
-        };
+        state.bytes = set_value(e, state.bytes.as_deref(), Some(&e.desired))?;
     }
     Ok(backup)
 }
@@ -314,13 +312,8 @@ struct Plan {
     wm_wanted: bool,
 }
 
-/// A receipt written by the C++ version manages Openbox rather than Xfwm4.
-fn legacy_receipt(receipt: &Map<String, Value>) -> bool {
-    receipt.get("backup").is_some_and(|b| b.get(".config/openbox/rc.xml").is_some())
-}
-
 fn plan(preset: &str, restore: bool, from: &States, previous: &State, wm_from: Option<&Option<String>>, scale: f32, dark: bool) -> Res<Plan> {
-    let wanted = edits_with(preset, false, scale, dark)?;
+    let wanted = edits_with(preset, scale, dark)?;
     let names = paths(&wanted);
     let state = |name: &str| from.get(name).ok_or(INVENTORY);
     let mut backup = States::new();
@@ -337,10 +330,14 @@ fn plan(preset: &str, restore: bool, from: &States, previous: &State, wm_from: O
         if prior.contains_key("version") && !is(prior.get("version"), 1.0) {
             return Err("Unsupported theme receipt version.".into());
         }
-        let mut old = edits(&preset_from(&prior)?, legacy_receipt(&prior), 1.0)?;
+        // A receipt written by the C++ version manages Openbox rather than Xfwm4.
+        if prior.get("backup").is_some_and(|b| b.get(OPENBOX_RC).is_some()) {
+            return Err(OPENBOX.into());
+        }
+        let mut old = edits(&preset_from(&prior)?, 1.0)?;
         // Stylesheets and palettes changed between releases: what an older release installed is what the receipt says it installed.
         let recorded = prior.get("edits").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-        for (e, record) in old.iter_mut().zip(recorded).filter(|(e, _)| e.kind != "obtheme") {
+        for (e, record) in old.iter_mut().zip(recorded) {
             if let Some(after) = record.get("after").and_then(Value::as_str) {
                 e.desired = after.to_string();
             }
@@ -348,23 +345,14 @@ fn plan(preset: &str, restore: bool, from: &States, previous: &State, wm_from: O
         let old_names = paths(&old);
         let old_backup = parse_states(prior.get("backup"), &old_names)?;
         if Some(&entries(&old, &old_backup)?) != prior.get("edits") {
-            return Err("Theme receipt differs from the supported RC2 or native inventory.".into());
+            return Err("Theme receipt differs from the supported native inventory.".into());
         }
-        // Openbox is no longer the window manager: a drifted Openbox file is left as found, not a reason to refuse.
-        let mut drifted = BTreeSet::new();
         for e in &old {
             let now = state(&e.path)?;
-            let retired = !names.contains(&e.path);
             let intact = now.bytes.is_some()
                 && now.mode == old_backup[&e.path].mode
-                && match read_value(e, now.bytes.as_deref()) {
-                    Ok(value) => value.as_deref() == Some(&e.desired),
-                    Err(_) if retired => false,
-                    Err(err) => return Err(err),
-                };
-            if !intact && retired {
-                drifted.insert(e.path.clone());
-            } else if !intact {
+                && read_value(e, now.bytes.as_deref())?.as_deref() == Some(&e.desired);
+            if !intact {
                 let key = if e.key.is_empty() { String::new() } else { format!(" / {}", e.key) };
                 return Err(format!("Personal edit to a managed file or setting: {}{key}", e.path));
             }
@@ -377,10 +365,9 @@ fn plan(preset: &str, restore: bool, from: &States, previous: &State, wm_from: O
         wm_record = prior.get("xfwm4").cloned();
         // An unchanged configuration can be restored byte-for-byte, including
         // ownership of absence, delimiters, blank sections, comments and file mode.
-        let native = image(&old, old_backup.clone(), false)?;
-        let legacy = image(&old, old_backup.clone(), true)?;
-        for name in old_names.iter().filter(|n| (restore || !names.contains(*n)) && !drifted.contains(*n)) {
-            if from[name] == native[name] || from[name] == legacy[name] {
+        let native = image(&old, old_backup.clone())?;
+        for name in old_names.iter().filter(|n| restore || !names.contains(*n)) {
+            if from[name] == native[name] {
                 result.insert(name.clone(), old_backup[name].clone());
                 continue;
             }
@@ -460,13 +447,7 @@ pub fn change(home: &str, preset: &str, preview: bool, restore: bool, wm: &dyn W
 
 /// `change` for a caller that already holds the theme lock (a preview needs none).
 pub fn change_locked(home: &str, preset: &str, preview: bool, restore: bool, wm: &dyn Wm) -> Res<Vec<String>> {
-    let new_names = paths(&edits(preset, false, 1.0)?);
-    let old_names = paths(&edits(preset, true, 1.0)?);
-    let union: BTreeSet<String> = new_names.union(&old_names).cloned().collect();
-    // The installer is mid-way through exchanging releases and owns the receipt until it finishes.
-    if !preview && fs::symlink_metadata(format!("{home}/.local/state/doroshell-native/theme-handoff.json")).is_ok() {
-        return Err("A DoroShell update is in progress. Finish or recover it before changing the theme.".into());
-    }
+    let new_names = paths(&edits(preset, 1.0)?);
     let mut journal = read(home, PENDING)?;
     let manifest = read(home, RECEIPT)?;
     let mut original_manifest = manifest.clone();
@@ -474,8 +455,6 @@ pub fn change_locked(home: &str, preset: &str, preview: bool, restore: bool, wm:
     let mut wm_from = wm_now.clone().ok();
     let mut history = Map::new();
     let mut from = States::new();
-    // A journal left by the C++ version lists the Openbox inventory only.
-    let mut upgrade = false;
     let names = if let Some(bytes) = &journal.bytes {
         history = object(bytes)?;
         let saved = history.get("preset").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -489,18 +468,16 @@ pub fn change_locked(home: &str, preset: &str, preview: bool, restore: bool, wm:
         }
         let files = history.get("files").and_then(Value::as_object);
         let keys: BTreeSet<String> = files.into_iter().flat_map(|o| o.keys().cloned()).collect();
-        upgrade = keys == old_names;
-        if !upgrade && keys != new_names && keys != union {
-            return Err(INVENTORY.into());
+        if keys != new_names {
+            // A journal left by the C++ version lists the Openbox inventory.
+            return Err(if keys.contains(OPENBOX_RC) { OPENBOX } else { INVENTORY }.into());
         }
         from = parse_states(history.get("files"), &keys)?;
         original_manifest = State::parse(history.get("receipt").unwrap_or(&Value::Null))?;
         if let Some(saved) = history.get("xfwm4") {
             wm_from = Some(saved.get("before").and_then(Value::as_str).map(String::from));
         }
-        if upgrade { union } else { keys }
-    } else if manifest.bytes.as_deref().and_then(|b| object(b).ok()).is_some_and(|r| legacy_receipt(&r)) {
-        union
+        keys
     } else {
         new_names.clone()
     };
@@ -509,16 +486,14 @@ pub fn change_locked(home: &str, preset: &str, preview: bool, restore: bool, wm:
         current.insert(name.clone(), read(home, name)?);
     }
     let fresh = journal.bytes.is_none();
-    if fresh || upgrade {
+    if fresh {
         for name in &names {
             from.entry(name.clone()).or_insert_with(|| current[name].clone());
         }
-        if fresh {
-            history.insert("preset".into(), json!(preset));
-            history.insert("receipt".into(), manifest.json());
-            history.insert("restore".into(), json!(restore));
-            history.insert("version".into(), json!(1));
-        }
+        history.insert("preset".into(), json!(preset));
+        history.insert("receipt".into(), manifest.json());
+        history.insert("restore".into(), json!(restore));
+        history.insert("version".into(), json!(1));
         history.insert("files".into(), serialize(&from));
         if let Some(before) = &wm_from {
             history.insert("xfwm4".into(), json!({"before": before}));
@@ -538,16 +513,10 @@ pub fn change_locked(home: &str, preset: &str, preview: bool, restore: bool, wm:
     if manifest != original_manifest && manifest != target.manifest {
         return Err("Theme receipt changed during the transaction.".into());
     }
-    // What the interrupted C++ run may already have written to the Openbox files.
-    let cxx = if names.len() > new_names.len() && !restore {
-        image(&edits(preset, true, 1.0)?, from.clone(), false).unwrap_or_default()
-    } else {
-        States::new()
-    };
     let mut summary = Vec::new();
     for name in &names {
         let now = &current[name];
-        if *now != from[name] && *now != target.result[name] && cxx.get(name) != Some(now) {
+        if *now != from[name] && *now != target.result[name] {
             return Err(format!("Concurrent theme edit: {name}"));
         }
         if *now != target.result[name] {
@@ -580,7 +549,7 @@ pub fn change_locked(home: &str, preset: &str, preview: bool, restore: bool, wm:
     if preview {
         return Ok(summary);
     }
-    if fresh || upgrade {
+    if fresh {
         let data = Value::Object(history).to_string().into_bytes();
         if data.len() > PENDING_LIMIT {
             return Err("Theme transaction exceeds the backup size limit.".into());

@@ -27,7 +27,6 @@ if(DOROSHELL_BUILD_LXQT_PANEL)
     add_subdirectory(native/upstream)
 endif()
 add_subdirectory(native/maintenance)
-add_subdirectory(native/migration)
 install(FILES menu/start.svg DESTINATION "${CMAKE_INSTALL_DATADIR}/doroshell")
 install(FILES assets/doro/start.png DESTINATION "${CMAKE_INSTALL_DATADIR}/doroshell" OPTIONAL)
 

@@ -1,5 +1,0 @@
-if(BUILD_TESTING)
-    add_executable(native-migration-test test.cpp)
-    target_link_libraries(native-migration-test PRIVATE Qt6::Core)
-    add_test(NAME native-rc2-migration COMMAND native-migration-test "${DOROSHELL_INSTALLER_BIN}/doroshell-migrate" "${DOROSHELL_INSTALLER_BIN}/doroshell-route" $<TARGET_FILE:doroshell-wallpaper>)
-endif()

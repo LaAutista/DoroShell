@@ -28,11 +28,12 @@ The user's stock panel.conf remains their rollback configuration.
 reordered pins or otherwise edited the private profile, `--undo --keep-panel-edits`
 saves a private copy under `~/.local/state/doroshell-native/` before switching back.
 An interrupted stage or undo can be resumed with `--recover`. Edits to the
-autostart entry are reported as conflicts. Existing RC2 panel ownership records,
-DockBarX layouts, unknown custom autostart commands, and
-nondefault XDG config, data or state roots require separate migration.
+autostart entry are reported as conflicts. Existing RC2 panel ownership records
+are refused; remove RC2 with its own remover first. DockBarX layouts, unknown
+custom autostart commands, and nondefault XDG config, data or state roots
+require separate migration.
 
 CTest `native-panel-profile-transaction` runs in disposable homes. The optional
 `native-panel-staged-x11` test starts the actual patched and fallback panel in a
-private Xvfb/Openbox session. Enable it by setting `DOROSHELL_PRIVATE_XVFB` and
+private Xvfb/Xfwm4 session. Enable it by setting `DOROSHELL_PRIVATE_XVFB` and
 `DOROSHELL_PANEL_TEST_BINARY` to their executable paths during CMake configuration.

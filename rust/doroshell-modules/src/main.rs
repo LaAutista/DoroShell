@@ -24,7 +24,6 @@ struct Request {
     home: PathBuf,
     claim: String,
     input: Value,
-    session: String,
 }
 impl Request {
     fn parse() -> Result<Self> {
@@ -34,7 +33,6 @@ impl Request {
             home: env::var_os("HOME").unwrap_or_default().into(),
             claim: String::new(),
             input: json!({}),
-            session: String::new(),
         };
         let mut expanded = Vec::new();
         for a in env::args_os().skip(1) {
@@ -42,12 +40,7 @@ impl Request {
             if let Some(i) = raw.iter().position(|b| *b == b'=') {
                 if matches!(
                     &raw[..i],
-                    b"--home"
-                        | b"--claim"
-                        | b"--taskbar-size"
-                        | b"--taskbar-style"
-                        | b"--prepare-session"
-                        | b"--finish-session"
+                    b"--home" | b"--claim" | b"--taskbar-size" | b"--taskbar-style"
                 ) {
                     expanded.push(OsString::from_vec(raw[..i].to_vec()));
                     expanded.push(OsString::from_vec(raw[i + 1..].to_vec()));
@@ -75,15 +68,12 @@ impl Request {
                     request.action = "help".into();
                     return Ok(request);
                 }
-                "--login" | "--prepare-session" | "--finish-session" | "--plan" | "--apply"
-                | "--undo" | "--status" | "--recover" | "--suspend" | "--resume" => {
+                "--login" | "--plan" | "--apply" | "--undo" | "--status" | "--recover"
+                | "--suspend" | "--resume" => {
                     if !request.action.is_empty() {
                         return Err("Choose one operation".into());
                     }
                     request.action = a[2..].into();
-                    if a.ends_with("-session") {
-                        request.session = word()?;
-                    }
                 }
                 x if options::NAMES.contains(&x) && request.module.is_empty() => {
                     request.module = x.into()
@@ -130,14 +120,6 @@ impl Request {
         {
             return Err("Only single-desktop supports --login".into());
         }
-        if request.action.ends_with("-session")
-            && (request.module != "single-desktop"
-                || !matches!(request.session.as_str(), "openbox" | "xfwm4")
-                || !request.claim.is_empty()
-                || request.input != json!({}))
-        {
-            return Err("Expected an existing single-desktop session layer".into());
-        }
         Ok(request)
     }
 }
@@ -182,19 +164,20 @@ fn effective(name: &str, original: &Value) -> Result<Value> {
     }
     Err(format!("Missing distribution defaults for {name}").into())
 }
-fn openbox(j: &Value) -> bool {
-    j["files"].get(options::OPENBOX).is_some()
-}
 fn load(f: &Path, m: &str) -> Result<Option<Value>> {
     let raw = read_limit(f, 24 * 1024 * 1024)?;
     if raw == absent() {
         return Ok(None);
     }
     let j: Value = serde_json::from_slice(&bytes(&raw)?)?;
+    if j["files"].get(".config/openbox/rc.xml").is_some() || j.get("workspace_transition").is_some()
+    {
+        return Err("This single-desktop setting belongs to DoroShell 0.3.0-rc.2 on Openbox, which this release no longer supports. Undo it with that release first.".into());
+    }
     let entries = j["files"]
         .as_object()
         .ok_or("Invalid optional-module receipt")?;
-    let expected = paths(m, openbox(&j));
+    let expected = paths(m);
     if raw["mode"] != 0o600
         || j["version"] != 1
         || j["module"] != m
@@ -210,17 +193,8 @@ fn load(f: &Path, m: &str) -> Result<Option<Value>> {
     {
         return Err("Invalid optional-module receipt".into());
     }
-    if let Some(t) = j.get("workspace_transition") {
-        if m != "single-desktop"
-            || !matches!(t["target"].as_str(), Some("openbox" | "xfwm4"))
-            || !t["active"].is_boolean()
-            || t.get("standalone").is_some_and(|v| !v.is_boolean())
-        {
-            return Err("Invalid workspace transition".into());
-        }
-    }
     if let Some(active) = j.get("workspace_daemon") {
-        if !active.is_boolean() || m != "single-desktop" || openbox(&j) {
+        if !active.is_boolean() || m != "single-desktop" {
             return Err("Invalid workspace daemon checkpoint".into());
         }
     }
@@ -327,24 +301,17 @@ fn pending(j: &Value) -> bool {
     !j.is_null() && j["phase"] != "installed" && j["phase"] != "suspended"
 }
 fn require_panel(home: &Path) -> Result<()> {
-    for n in ["panel.json", "migration.json"] {
-        let raw = read_limit(&path(home, &format!("{STATE}/{n}"))?, 32 * 1024 * 1024)?;
-        if raw == absent() {
-            continue;
-        }
-        let j: Value = serde_json::from_slice(&bytes(&raw)?)?;
-        if j["phase"] != "installed" {
-            return Err("Complete the pending panel deployment first".into());
-        }
-        if n == "panel.json"
-            || j["files"]
-                .get(".local/bin/doroshell-native-panel")
-                .is_some()
-        {
-            return Ok(());
-        }
+    let raw = read_limit(
+        &path(home, &format!("{STATE}/panel.json"))?,
+        32 * 1024 * 1024,
+    )?;
+    if raw == absent() {
+        return Err("Stage the native DoroShell panel first".into());
     }
-    Err("Stage the native DoroShell panel first".into())
+    if serde_json::from_slice::<Value>(&bytes(&raw)?)?["phase"] != "installed" {
+        return Err("Complete the pending panel deployment first".into());
+    }
+    Ok(())
 }
 fn executable(p: &Path) -> bool {
     fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -362,25 +329,13 @@ fn owns_shortcut(home: &Path) -> Result<bool> {
     }
     Ok(owned)
 }
-fn apply(r: &Request, f: &Path, j: &Value, action: &str, as_openbox: bool) -> Result<()> {
+fn apply(r: &Request, f: &Path, j: &Value, action: &str) -> Result<()> {
     let m = r.module.as_str();
     let home = &r.home;
-    let undo = matches!(action, "undo" | "suspend" | "plan-undo");
+    let undo = matches!(action, "undo" | "suspend");
     let resume = action == "resume";
-    let panel = paths(m, as_openbox).contains(&options::PANEL);
+    let panel = paths(m).contains(&options::PANEL);
     if !undo {
-        if m == "single-desktop" && !as_openbox {
-            let owner = read_limit(
-                &path(home, ".local/state/doroshell-native/wm.json")?,
-                24 * 1024 * 1024,
-            )?;
-            if owner != absent()
-                && serde_json::from_slice::<Value>(&bytes(&owner)?)?["legacy_single_desktop"]
-                    == true
-            {
-                return Err("The migrated session owns the workspace count".into());
-            }
-        }
         if panel {
             require_panel(home)?;
         }
@@ -423,7 +378,7 @@ fn apply(r: &Request, f: &Path, j: &Value, action: &str, as_openbox: bool) -> Re
     }
     let mut records = json!({});
     let mut base = Data::new();
-    for &n in paths(m, as_openbox) {
+    for &n in paths(m) {
         if m == "file-manager"
             && (folders::personal_link(home, n)
                 || (n == options::MIME && opts["directory_default"] != true)
@@ -457,7 +412,7 @@ fn apply(r: &Request, f: &Path, j: &Value, action: &str, as_openbox: bool) -> Re
         if m == "file-manager" {
             break;
         }
-        if k == "modules" && (m != "single-desktop" || as_openbox) {
+        if k == "modules" && m != "single-desktop" {
             continue;
         }
         let p = bin.join(n);
@@ -476,17 +431,10 @@ fn apply(r: &Request, f: &Path, j: &Value, action: &str, as_openbox: bool) -> Re
     let old = options::edits(
         home,
         m,
-        as_openbox,
         if previous.is_null() { &opts } else { prev_opts },
         &base,
     )?;
-    let new = options::edits(
-        home,
-        m,
-        as_openbox,
-        if undo { prev_opts } else { &opts },
-        &base,
-    )?;
+    let new = options::edits(home, m, if undo { prev_opts } else { &opts }, &base)?;
     if m == "start-shortcut" && owns_shortcut(home)? {
         if !j.is_null() && !resume {
             return Err("Both the session and optional module claim Alt+F1".into());
@@ -500,7 +448,7 @@ fn apply(r: &Request, f: &Path, j: &Value, action: &str, as_openbox: bool) -> Re
         return Ok(());
     }
     let mut changed = false;
-    for &n in paths(m, as_openbox) {
+    for &n in paths(m) {
         if !base.contains_key(n) {
             continue;
         }
@@ -551,9 +499,7 @@ fn apply(r: &Request, f: &Path, j: &Value, action: &str, as_openbox: bool) -> Re
         records[n]["to"] = target.clone();
         records[n]["installed"] = target;
     }
-    if matches!(action, "plan" | "plan-undo")
-        || (!undo && !previous.is_null() && opts == *prev_opts && !changed)
-    {
+    if action == "plan" || (!undo && !previous.is_null() && opts == *prev_opts && !changed) {
         return Ok(());
     }
     let phase = match action {
@@ -563,105 +509,19 @@ fn apply(r: &Request, f: &Path, j: &Value, action: &str, as_openbox: bool) -> Re
         _ => "applying",
     };
     let mut result = json!({"version":1,"module":m,"phase":phase,"options":if undo{prev_opts}else{&opts},"claim":if j.is_null(){r.claim.as_str()}else{j["claim"].as_str().unwrap()},"files":records});
-    if action == "suspend" && m == "single-desktop" && !as_openbox {
+    if action == "suspend" && m == "single-desktop" {
         let old = &result["files"][doroshell_setup::xfconf::FILE]["from"];
         if workspace_live::holds(home, &workspace_count(old)?)? {
             result["workspace_daemon"] = json!(true);
         }
     }
-    if let Some(t) = j.get("workspace_transition") {
-        result["workspace_transition"] = t.clone();
-    }
     save(f, &result)?;
     finish(home, f, &mut result)
 }
 
-// The old native release also reads version 1, but expects exactly one Openbox
-// file in a single-desktop receipt. Keep the source shape until it is suspended,
-// then construct the destination shape before resuming over the new base.
-fn session(
-    r: &Request,
-    f: &Path,
-    mut j: Value,
-    target_openbox: bool,
-    prepare_only: bool,
-) -> Result<()> {
-    let target = if target_openbox { "openbox" } else { "xfwm4" };
-    if pending(&j) {
-        let deleting = j["phase"] == "undoing";
-        finish(&r.home, f, &mut j)?;
-        if deleting {
-            return Ok(());
-        }
-    }
-    if j.get("workspace_transition").is_none() && openbox(&j) == target_openbox {
-        return Ok(());
-    }
-    let active = j["workspace_transition"]["active"]
-        .as_bool()
-        .unwrap_or(j["phase"] == "installed");
-    let mut transition = json!({"target":target,"active":active});
-    if matches!(r.action.as_str(), "apply" | "resume")
-        || (r.action == "recover" && j["workspace_transition"]["standalone"] == true)
-    {
-        transition["standalone"] = json!(true);
-    }
-    if j.get("workspace_transition") != Some(&transition) {
-        j["workspace_transition"] = transition;
-        save(f, &j)?;
-    }
-    if openbox(&j) != target_openbox && j["phase"] == "installed" {
-        apply(r, f, &j, "suspend", openbox(&j))?;
-        j = load(f, "single-desktop")?.ok_or("Lost workspace receipt during suspension")?;
-    }
-    if prepare_only {
-        return Ok(());
-    }
-    if openbox(&j) != target_openbox {
-        if j["phase"] != "suspended" {
-            return Err("The previous workspace settings are still active".into());
-        }
-        if target_openbox && j["workspace_daemon"] == true {
-            // The final destination is Openbox. A same-WM restage never changes
-            // the live workspace count while its optional layer is suspended.
-            let n = doroshell_setup::xfconf::FILE;
-            let dest = path(&r.home, n)?;
-            let actual = read(&dest)?;
-            let e = &j["files"][n];
-            let restored = finish_target(n, &actual, e)?;
-            workspace_live::restore(
-                &r.home,
-                &workspace_count(&e["from"])?,
-                &workspace_count(&e["to"])?,
-                workspace_count(&actual)? == workspace_count(&e["to"])?,
-            )?;
-            if actual != restored {
-                if read(&dest)? != actual {
-                    return Err("Concurrent edit to retired workspace settings".into());
-                }
-                write(&dest, &restored)?;
-            }
-        }
-        let mut pending_files = json!({});
-        for &n in paths("single-desktop", target_openbox) {
-            let s = read(&path(&r.home, n)?)?;
-            pending_files[n] = json!({"from":s,"to":s,"effective":s,"original":s,"installed":s});
-        }
-        j["files"] = pending_files;
-        j.as_object_mut().unwrap().remove("workspace_daemon");
-        save(f, &j)?;
-    }
-    if active && j["phase"] == "suspended" {
-        apply(r, f, &j, "resume", target_openbox)?;
-        j = load(f, "single-desktop")?.ok_or("Lost workspace receipt during restore")?;
-    }
-    j.as_object_mut().unwrap().remove("workspace_transition");
-    save(f, &j)
-}
-
 fn login(home: &Path, j: &Value) -> Result<()> {
     use doroshell_setup::xfconf;
-    if j["phase"] != "installed" || openbox(j) || j.get("workspace_transition").is_some() {
+    if j["phase"] != "installed" {
         return Ok(());
     }
     if env::var_os("HOME").as_deref() != Some(home.as_os_str()) {
@@ -726,8 +586,7 @@ fn run(r: &Request) -> Result<()> {
     let f = path(&r.home, &format!("{dir}/{m}.json"))?;
     let legacy = path(&r.home, &format!(".local/state/doroshell/{m}.json"))?;
     let layer = matches!(action, "suspend" | "resume");
-    let switching = action.ends_with("-session");
-    if (layer || switching || action == "login") && !f.try_exists()? {
+    if (layer || action == "login") && !f.try_exists()? {
         return Ok(());
     }
     let mut locks = Vec::new();
@@ -736,7 +595,7 @@ fn run(r: &Request) -> Result<()> {
             &r.home,
             &format!("{dir}/options.lock"),
         )?)?);
-        if paths(m, false).contains(&options::PANEL) {
+        if paths(m).contains(&options::PANEL) {
             locks.push(Lock::acquire(&path(
                 &r.home,
                 ".local/state/doroshell/native-panel.lock",
@@ -804,22 +663,6 @@ fn run(r: &Request) -> Result<()> {
             "The RC2 receipt owns this module; use its original rollback before taking over".into(),
         );
     }
-    if switching {
-        if j.is_null() {
-            return Ok(());
-        }
-        return session(
-            r,
-            &f,
-            j,
-            r.session == "openbox",
-            action == "prepare-session",
-        );
-    }
-    if action == "recover" && j["workspace_transition"]["standalone"] == true {
-        let target_openbox = j["workspace_transition"]["target"] == "openbox";
-        return session(r, &f, j, target_openbox, false);
-    }
     if (action == "recover" && pending(&j))
         || (action == "suspend" && j["phase"] == "suspending")
         || (action == "resume" && j["phase"] == "resuming")
@@ -838,28 +681,13 @@ fn run(r: &Request) -> Result<()> {
     if pending(&j) {
         return Err("Interrupted optional module: use --recover".into());
     }
-    if layer && j.get("workspace_transition").is_some() {
-        return Ok(());
-    } // The base update resumes it after the WM switch.
     if suspended && action != "resume" {
         return Err("The deployment suspended this module; resume its update first".into());
     }
     if (action == "undo" || action == "suspend") && j.is_null() {
         return Ok(());
     }
-    if m == "single-desktop" && openbox(&j) && matches!(action, "plan" | "apply" | "resume") {
-        if action == "plan" {
-            apply(r, &f, &j, "plan-undo", true)?;
-            return apply(r, &f, &Value::Null, "plan", false);
-        }
-        if action == "resume" && suspended {
-            // An explicit resume requests activation even if it was suspended independently of a release switch.
-            j["workspace_transition"] = json!({"target":"xfwm4","active":true,"standalone":true});
-            save(&f, &j)?;
-        }
-        return session(r, &f, j, false, false);
-    }
-    apply(r, &f, &j, action, openbox(&j))
+    apply(r, &f, &j, action)
 }
 
 fn main() -> ExitCode {

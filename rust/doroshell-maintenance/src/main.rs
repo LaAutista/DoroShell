@@ -32,9 +32,8 @@ fn perform(mut o: Options, os_release: &Path) -> Result<()> {
         return Err("Expected canonical home path".into());
     }
     ensure_dir(&o.home, false)?;
-    let legacy = transaction::migrated(&o.home);
-    if legacy && !o.panel.is_empty() {
-        return Err("RC2 migration preserves the existing panel selection. Omit --panel.".into());
+    if transaction::migrated(&o.home) {
+        return Err(transaction::MIGRATED.into());
     }
     let root = o.home.join(".local/share/doroshell/native");
     let current = root.join("current");
@@ -48,16 +47,10 @@ fn perform(mut o: Options, os_release: &Path) -> Result<()> {
         }
     }
     let state = o.home.join(".local/state/doroshell-native");
-    let receipt = state.join(if legacy {
-        "migration.json"
-    } else {
-        "core.json"
-    });
+    let receipt = state.join("core.json");
     let installed = receipt.is_file();
-    if matches!(o.action.as_str(), "apply" | "plan")
-        && !state.join("core.json").exists()
-        && !state.join("migration.json").exists()
-    {
+    transaction::require_xfwm4(&[&current])?;
+    if matches!(o.action.as_str(), "apply" | "plan") && !receipt.exists() {
         let issues = bundle::install_blockers(&o.home, os_release)?;
         if !issues.is_empty() {
             return Err(issues.join("\n").into());
@@ -68,12 +61,12 @@ fn perform(mut o: Options, os_release: &Path) -> Result<()> {
         println!("Build the selected DoroShell release and stage it for next login.");
         if o.action == "plan" {
             let active = transaction::selected(&current)?;
-            cli::prepare(&mut o, legacy, installed)?;
+            cli::prepare(&mut o, installed);
             for n in &o.base {
                 println!("Base module: {n}");
             }
             if active.is_some() {
-                transaction::deploy(&current, &o, "plan", legacy)?;
+                transaction::deploy(&current, &o, "plan")?;
             }
             for n in &o.extras {
                 println!("Optional module: {n}");
@@ -92,9 +85,6 @@ fn perform(mut o: Options, os_release: &Path) -> Result<()> {
         if transaction::selected(&current)?.is_none() {
             println!("No native installation selected.");
             return Ok(());
-        }
-        if o.explicit_scope && legacy {
-            return Err("RC2 partial removal requires its original installer".into());
         }
         if o.explicit_scope {
             println!("Selected modules will be removed:");
@@ -140,7 +130,7 @@ fn perform(mut o: Options, os_release: &Path) -> Result<()> {
                     return Err("Unexpected selection during interrupted install".into());
                 }
                 transaction::prepare_pending_removal(&root, &p, &o, &active)?;
-                transaction::begin_removal(&root, &active, p.legacy, &o)?;
+                transaction::begin_removal(&root, &active, &o)?;
                 transaction::finish_removal(&root, &o, &active)?;
             }
             remove_file(&root.join("pending"))?;
@@ -149,7 +139,7 @@ fn perform(mut o: Options, os_release: &Path) -> Result<()> {
         if !matches!(o.action.as_str(), "apply" | "recover") {
             return Err("Complete the pending update with --recover first".into());
         }
-        // A native RC2 updater can have prepared this release with its older package list.
+        // An older updater can have prepared this release with its older package list.
         let pending = transaction::change(&text)?;
         if o.action == "apply" && pending.stage == pending.release.id {
             bundle::prerequisites(true, o.packages)?;
@@ -160,15 +150,15 @@ fn perform(mut o: Options, os_release: &Path) -> Result<()> {
     if matches!(o.action.as_str(), "remove" | "recover") {
         let a = active.as_ref().ok_or("No installed native build")?;
         if o.action == "remove" {
-            transaction::begin_removal(&root, a, legacy, &o)?;
+            transaction::begin_removal(&root, a, &o)?;
             return transaction::finish_removal(&root, &o, a);
         }
-        return transaction::deploy(&current, &o, "recover", legacy);
+        return transaction::deploy(&current, &o, "recover");
     }
     let sources = root.join("sources");
     ensure_dir(&sources, true)?;
     if o.action == "apply" {
-        cli::prepare(&mut o, legacy, installed)?;
+        cli::prepare(&mut o, installed);
     }
     if installed && !o.panel.is_empty() && o.base.is_empty() {
         return Err(
@@ -239,7 +229,6 @@ fn perform(mut o: Options, os_release: &Path) -> Result<()> {
         if o.action == "apply"
             && o.packages
             && !installed
-            && !legacy
             && active.is_none()
             && env::var_os("HOME").as_deref() == Some(o.home.as_os_str())
         {
@@ -249,17 +238,12 @@ fn perform(mut o: Options, os_release: &Path) -> Result<()> {
         }
         let reference = if channel == "stable" {
             "refs/tags/stable"
-        } else if !o.rc2_revision.is_empty() {
-            &o.rc2_revision
         } else if !o.r#ref.is_empty() {
             &o.r#ref
         } else {
             "refs/heads/main"
         };
         let rev = bundle::fetch(&sources, reference)?;
-        if !o.rc2_revision.is_empty() && rev != o.rc2_revision {
-            return Err("The selected revision changed. Retry the update.".into());
-        }
         if let Some(a) = active
             .as_ref()
             .filter(|a| a.rev == rev && a.channel == channel)
@@ -269,7 +253,6 @@ fn perform(mut o: Options, os_release: &Path) -> Result<()> {
                     &current,
                     &o,
                     if installed { "refresh" } else { "apply" },
-                    legacy,
                 );
             }
             let p = Change {
@@ -277,7 +260,6 @@ fn perform(mut o: Options, os_release: &Path) -> Result<()> {
                 previous: a.id.clone(),
                 stage: a.id.clone(),
                 refresh: installed,
-                legacy,
                 panel: o.panel.clone(),
                 extras: o.extras.clone(),
                 base: o.base.clone(),
@@ -313,7 +295,6 @@ fn perform(mut o: Options, os_release: &Path) -> Result<()> {
         previous: active.as_ref().map_or("none", |a| a.id.as_str()).into(),
         stage: id,
         refresh: installed && active.is_some(),
-        legacy,
         panel: o.panel.clone(),
         extras: o.extras.clone(),
         base: o.base.clone(),

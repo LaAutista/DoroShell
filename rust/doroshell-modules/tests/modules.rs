@@ -9,7 +9,6 @@ use std::{
 };
 use tempfile::TempDir;
 
-const XML: &str = ".config/openbox/rc.xml";
 const R: &str = ".local/state/doroshell-native/modules";
 const STOCK: &str = ".config/lxqt/panel.conf";
 const PANEL: &str = ".config/doroshell/panel.conf";
@@ -322,7 +321,6 @@ fn file_manager_leaves_dotfile_manager_links_and_their_targets_intact() {
 #[test]
 fn xfwm_only_claims_restoration_and_rebase() {
     let h = Home::new();
-    h.set(XML, "<not-an-openbox-file/>", 0o640);
     h.set(xfconf::FILE, &wm(4), 0o640);
     let original = h.state(xfconf::FILE);
     let m = "single-desktop";
@@ -331,7 +329,6 @@ fn xfwm_only_claims_restoration_and_rebase() {
     assert_eq!(h.state(xfconf::FILE), original);
     h.ok(m, &["--apply", "--claim", "build-A"]);
     assert_eq!(h.count().unwrap(), ("int".into(), "1".into()));
-    assert_eq!(h.text(XML), "<not-an-openbox-file/>");
     h.ok(m, &["--undo", "--claim", "build-B"]);
     h.ok(m, &["--apply"]);
     assert_eq!(h.status(m)["claim"], "build-A");
@@ -376,7 +373,6 @@ fn xfwm_absent_personal_changes_and_duplicate_property() {
     let h = Home::new();
     let m = "single-desktop";
     h.ok(m, &["--apply"]);
-    assert!(!h.home.join(XML).exists());
     h.ok(m, &["--undo"]);
     assert!(!h.home.join(xfconf::FILE).exists());
     h.set(xfconf::FILE, &wm(5), 0o600);
@@ -545,133 +541,31 @@ fn inherited_shortcut_personal_consent_and_bad_receipt() {
     assert!(h.text(MIME).contains("org.kde.kate"));
 }
 
-const OLD:&str="<ob:openbox_config xmlns:ob=\"urn:openbox\"><!-- <number>96</number> --><ob:desktops><ob:number>4</ob:number></ob:desktops><ob:keyboard/></ob:openbox_config>\n";
-fn legacy_native(h: &Home, claim: &str, suspended: bool) {
-    let installed = OLD.replace(
-        ">4</ob:number>",
-        ">1</ob:number><ob:firstdesk>1</ob:firstdesk>",
-    );
-    let before = files::present(OLD.as_bytes(), 0o640);
-    let after = files::present(installed.as_bytes(), 0o640);
-    h.set(XML, if suspended { OLD } else { &installed }, 0o640);
-    h.save_record("single-desktop",&json!({"version":1,"module":"single-desktop","phase":if suspended{"suspended"}else{"installed"},"claim":claim,
-        "options":{"size":"medium","style":"icons","replace":false,"start":"/old/bin/doroshell-start","clipboard":"/old/bin/doroshell-clipboard"},
-        "files":{XML:{"original":before,"effective":before,"from":if suspended{&after}else{&before},"to":if suspended{&before}else{&after},"installed":if suspended{&before}else{&after}}}}));
-}
 #[test]
-fn rc2_workspace_migration_keeps_original_claim_and_suspension_across_switches() {
-    for (claim, suspended) in [("", false), ("build-A", false), ("build-A", true)] {
-        let h = Home::new();
-        legacy_native(&h, claim, suspended);
-        h.set(xfconf::FILE, &wm(8), 0o640);
-        let m = "single-desktop";
-        // Existing post-install personal XML must survive both conversions.
-        h.set(XML, &(h.text(XML) + "<!-- personal -->\n"), 0o640);
-        for _ in 0..2 {
-            h.ok(m, &["--prepare-session", "xfwm4"]);
-        }
-        assert!(h.text(XML).contains("<ob:number>4</ob:number>"));
-        assert!(h.text(XML).contains("personal"));
-        assert!(!h.text(XML).contains("ob:firstdesk"));
-        let mut baseline = h.text(XML);
-        baseline = baseline.replace(
-            "<ob:keyboard/>",
-            "<ob:keyboard><!-- new base --></ob:keyboard>",
-        );
-        h.set(XML, &baseline, 0o640);
-        for _ in 0..2 {
-            h.ok(m, &["--finish-session", "xfwm4"]);
-        }
-        assert_eq!(h.count().unwrap().1, if suspended { "8" } else { "1" });
-        assert_eq!(h.text(XML), baseline);
-        assert_eq!(h.status(m)["claim"], claim);
-        assert_eq!(h.status(m)["suspended"], suspended);
-        for _ in 0..2 {
-            h.ok(m, &["--prepare-session", "openbox"]);
-        }
-        assert_eq!(h.count().unwrap().1, "8");
-        assert!(!h
-            .home
-            .join(".config/autostart/doroshell-workspace-count.desktop")
-            .exists());
-        for _ in 0..2 {
-            h.ok(m, &["--finish-session", "openbox"]);
-        }
-        let rc2 = h.record(m);
-        assert_eq!(
-            rc2["files"].as_object().unwrap().keys().collect::<Vec<_>>(),
-            vec![XML]
-        );
-        assert!(rc2.get("workspace_transition").is_none());
-        assert_eq!(h.status(m)["suspended"], suspended);
-        assert_eq!(
-            h.text(XML).contains("<ob:firstdesk>1</ob:firstdesk>"),
-            !suspended
-        );
-        h.ok(m, &["--undo"]);
-        assert_eq!(h.text(XML), baseline);
-    }
-}
-#[test]
-fn workspace_migration_can_reverse_before_exchange_and_recover_mid_write() {
-    let h = Home::new();
+fn openbox_era_single_desktop_receipt_is_refused_unchanged() {
     let m = "single-desktop";
-    legacy_native(&h, "a", false);
-    let scheduled = h.text(XML);
-    h.ok(m, &["--prepare-session", "xfwm4"]);
-    h.ok(m, &["--prepare-session", "openbox"]);
-    h.ok(m, &["--finish-session", "openbox"]);
-    assert_eq!(h.text(XML), scheduled);
-    h.ok(m, &["--prepare-session", "xfwm4"]);
-    h.ok(m, &["--finish-session", "xfwm4"]);
-    // Model loss of power after file one was written, before the journal settled.
-    let mut j = h.record(m);
-    j["phase"] = json!("resuming");
-    j["workspace_transition"] = json!({"target":"xfwm4","active":true});
-    files::write(
-        &h.home.join(xfconf::FILE),
-        &j["files"][xfconf::FILE]["from"],
-    )
-    .unwrap();
-    h.save_record(m, &j);
-    h.ok(m, &["--finish-session", "xfwm4"]);
-    assert_eq!(h.count().unwrap().1, "1");
-    assert!(h.record(m).get("workspace_transition").is_none());
-    h.ok(m, &["--undo"]);
-    assert!(!h.home.join(xfconf::FILE).exists());
-    assert_eq!(h.text(XML), OLD);
-    legacy_native(&h, "a", false);
-    h.set(
-        XML,
-        &h.text(XML).replace("1</ob:number>", "2</ob:number>"),
-        0o640,
-    );
-    h.fail(m, &["--prepare-session", "xfwm4"]);
-    assert!(!h.home.join(xfconf::FILE).exists());
-    assert!(h.text(XML).contains("2</ob:number>"));
-}
-#[test]
-fn apply_directly_migrates_realistic_rc2_receipt_and_preserves_python_claim() {
-    let h = Home::new();
-    legacy_native(&h, "a", false);
-    let saved = h.record("single-desktop");
-    let data = h.state(XML);
-    h.ok("single-desktop", &["--plan"]);
-    assert_eq!(h.record("single-desktop"), saved);
-    assert_eq!(h.state(XML), data);
-    assert!(!h.home.join(xfconf::FILE).exists());
-    h.ok("single-desktop", &["--apply"]);
-    assert_eq!(h.count().unwrap().1, "1");
-    assert_eq!(h.text(XML), OLD);
-    h.ok("single-desktop", &["--undo"]);
-    assert!(!h.home.join(xfconf::FILE).exists());
-    h.set(
-        ".local/state/doroshell-native/wm.json",
-        "{\"legacy_single_desktop\":true}",
-        0o600,
-    );
-    h.fail("single-desktop", &["--apply"]);
-    assert!(!h.home.join(xfconf::FILE).exists());
+    let rc = files::present(b"<openbox_config/>", 0o640);
+    let old = json!({"version":1,"module":m,"phase":"installed","claim":"a","options":{},
+        "files":{".config/openbox/rc.xml":{"original":rc,"effective":rc,"from":rc,"to":rc,"installed":rc}}});
+    let switching = Home::new();
+    switching.ok(m, &["--apply", "--claim", "a"]);
+    let mut interrupted = switching.record(m);
+    interrupted["workspace_transition"] = json!({"target":"xfwm4","active":true});
+    for receipt in [old, interrupted] {
+        let h = Home::new();
+        h.save_record(m, &receipt);
+        for args in [
+            &["--plan"][..],
+            &["--apply"],
+            &["--undo"],
+            &["--recover"],
+            &["--resume", "--claim", "a"],
+        ] {
+            h.fail(m, args);
+        }
+        assert_eq!(h.record(m), receipt);
+        assert!(!h.home.join(xfconf::FILE).exists());
+    }
 }
 #[test]
 fn login_enforces_only_an_installed_selection_and_checks_readback() {
@@ -733,26 +627,9 @@ exit 0
 }
 
 #[test]
-fn recover_replays_direct_workspace_conversion_without_a_release_journal() {
-    let h = Home::new();
-    legacy_native(&h, "build-A", false);
-    let m = "single-desktop";
-    h.ok(m, &["--prepare-session", "xfwm4"]);
-    let mut j = h.record(m);
-    j["workspace_transition"]["standalone"] = json!(true);
-    h.save_record(m, &j);
-    h.ok(m, &["--recover", "--claim", "foreign"]);
-    assert_eq!(h.status(m)["suspended"], true);
-    h.ok(m, &["--recover"]);
-    assert_eq!(h.count().unwrap().1, "1");
-    assert_eq!(h.status(m)["suspended"], false);
-}
-
-#[test]
 #[ignore = "requires dbus-run-session and xfconfd; only the test's private bus and home are used"]
 fn real_xfconf_stage_rebase_undo_and_concurrent_edit() {
     let h = Home::new();
-    h.set(XML, OLD, 0o640);
     let run = h._dir.path().join("runtime");
     fs::create_dir(&run).unwrap();
     fs::set_permissions(&run, fs::Permissions::from_mode(0o700)).unwrap();
@@ -796,14 +673,8 @@ grep -q 'unrelated_test' "$file"
 module --apply --claim private
 module --login
 test "$(count)" = 1
-module --prepare-session openbox
-test "$(count)" = 1
-q -p /general/rollback_test -n -t bool -s true
-wait_for flush 'rollback_test'
-module --finish-session openbox
-test "$(count)" = 4
 module --undo
-grep -q '<ob:number>4</ob:number>' "$HOME/.config/openbox/rc.xml"
+test "$(count)" = 4
 "#]).env_remove("DISPLAY").env_remove("DBUS_SESSION_BUS_ADDRESS").env_remove("DBUS_STARTER_ADDRESS").env("HOME",&h.home).env("XDG_CONFIG_HOME",h.home.join(".config")).env("XDG_CONFIG_DIRS",&h.xdg).env("XDG_RUNTIME_DIR",run).env("MODULE",h.bin.join("doroshell-modules")).env("DAEMON",daemon);
     if let Some(bin) = std::env::var_os("DOROSHELL_TEST_XFCONF_BIN") {
         let mut b = vec![PathBuf::from(bin)];

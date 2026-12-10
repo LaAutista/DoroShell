@@ -72,10 +72,10 @@ fn main(){
  writeln!(f,"{} {}",exe,a[1..].join(" ")).unwrap();
  let has=|v:&str|a.iter().any(|s|s==v);
  if home.join("fail-apply").exists() && has("--apply") {std::process::exit(19);}
- if exe=="doroshell-core" || exe=="doroshell-migrate" {
-   let receipt=state.join(if exe=="doroshell-core" {"core.json"}else{"migration.json"});
+ if exe=="doroshell-core" {
+   let receipt=state.join("core.json");
    if has("--apply"){fs::write(&receipt,"fixture").unwrap();}
-   if has("--remove") || has("--undo"){let _=fs::remove_file(receipt);}
+   if has("--remove"){let _=fs::remove_file(receipt);}
  }
 }
 "#,
@@ -93,6 +93,7 @@ project(fixture NONE)
 file(WRITE "${CMAKE_BINARY_DIR}/cargo-root.txt" "${DOROSHELL_CARGO_TARGET_DIR}")
 set(bin "${CMAKE_BINARY_DIR}/native/upstream/runtime/bin")
 file(MAKE_DIRECTORY "${bin}")
+file(WRITE "${bin}/../.doroshell-rust-session-v1" "1\n")
 foreach(p @PROGRAMS@)
   file(COPY_FILE "${CMAKE_SOURCE_DIR}/helper" "${bin}/${p}")
 endforeach()
@@ -209,15 +210,6 @@ fn public_cli_install_update_recover_rollback_and_remove() {
     h.commit("stable");
     h.git(&["tag", "-f", "stable"]);
     let second_rev = h.git(&["rev-parse", "HEAD"]);
-    h.refuse(&[
-        "bootstrap",
-        "--apply",
-        "--channel",
-        "stable",
-        "--rc2-revision",
-        &rev,
-        "--no-packages",
-    ]);
     h.ok(&[
         "update",
         "--channel",
@@ -324,6 +316,12 @@ fn pending_first_install_retries_without_switching_twice_and_preserves_modified_
     h.refuse(&["update", "--no-packages"]);
     assert_eq!(h.selection(), first);
     assert!(fs::read(&file).unwrap().ends_with(b"personal"));
+    // Openbox-era installations are refused before anything runs.
+    let openbox = |home: &Path, args: &[&str]| {
+        let r = h.cmd(home).args(args).output().unwrap();
+        assert!(!r.status.success());
+        assert!(String::from_utf8_lossy(&r.stderr).contains("no longer supports Openbox"));
+    };
     let legacy = h.h.join("python-era");
     fs::create_dir_all(legacy.join(".local/state/lxqt-comfort")).unwrap();
     fs::write(
@@ -331,16 +329,16 @@ fn pending_first_install_retries_without_switching_twice_and_preserves_modified_
         "fixture",
     )
     .unwrap();
-    run(h
-        .cmd(&legacy)
-        .args(["bootstrap", "--apply", "--no-packages"]));
-    run(h.cmd(&legacy).arg("remove"));
-    let calls = fs::read_to_string(legacy.join("calls")).unwrap();
-    assert!(
-        calls.contains("doroshell-migrate")
-            && calls.contains("--undo")
-            && !calls.contains("doroshell-core")
-    );
+    openbox(&legacy, &["bootstrap", "--apply", "--no-packages"]);
+    openbox(&legacy, &["remove"]);
+    assert!(!legacy.join("calls").exists() && !legacy.join(".local/share").exists());
+    fs::remove_file(h.root().join("current/.doroshell-rust-session-v1")).unwrap();
+    let calls = fs::read_to_string(h.h.join("calls")).unwrap();
+    for args in [&["update", "--no-packages"][..], &["remove"], &["rollback"]] {
+        openbox(&h.h, args);
+    }
+    assert_eq!(h.selection(), first);
+    assert_eq!(fs::read_to_string(h.h.join("calls")).unwrap(), calls);
 }
 
 #[test]
@@ -363,98 +361,6 @@ fn invalid_cli_and_new_session_preflight_are_read_only() {
         .output()
         .unwrap();
     assert!(!r.status.success() && !h.root().exists() && !h.h.join("packages-changed").exists());
-}
-
-// Run against two prebuilt runtime directories. The fixture's local Git refs feed the
-// unmodified updaters; CMake copies the specified builds so both sides use their real binaries.
-#[test]
-#[ignore = "set DOROSHELL_TEST_RC2_RUNTIME and DOROSHELL_TEST_RUST_RUNTIME to complete builds"]
-fn installed_rc2_updater_changes_theme_and_rolls_back_with_real_binaries() {
-    use std::env;
-    let h = Harness::new();
-    let old = PathBuf::from(env::var_os("DOROSHELL_TEST_RC2_RUNTIME").expect("RC2 runtime"))
-        .canonicalize()
-        .unwrap();
-    let new = PathBuf::from(env::var_os("DOROSHELL_TEST_RUST_RUNTIME").expect("Rust runtime"))
-        .canonicalize()
-        .unwrap();
-    assert!(!old.join(".doroshell-rust-session-v1").exists());
-    assert!(new.join(".doroshell-rust-theme-v1").is_file());
-    assert!(new.join(".doroshell-display-restore-v1").is_file());
-    let revision = |label: &str, variable: &str| {
-        let cmake = format!("cmake_minimum_required(VERSION 3.22)\nproject(accept NONE)\nfile(COPY \"$ENV{{{variable}}}/\" DESTINATION \"${{CMAKE_BINARY_DIR}}/native/upstream/runtime\")\nadd_custom_target(doroshell-bundle)\n");
-        fs::write(h.repo.join("CMakeLists.txt"), cmake).unwrap();
-        h.commit(label);
-        h.git(&["rev-parse", "HEAD"])
-    };
-    let call = |program: &Path, args: &[&str]| {
-        run(h
-            .program(&h.h, program)
-            .env("DOROSHELL_TEST_RC2_RUNTIME", &old)
-            .env("DOROSHELL_TEST_RUST_RUNTIME", &new)
-            .env("XDG_CONFIG_DIRS", "/etc/xdg")
-            .args(args))
-    };
-    let config = h.h.join(".config/lxqt/session.conf");
-    fs::create_dir_all(config.parent().unwrap()).unwrap();
-    let personal = "[General]\nwindow_manager=openbox\n[Personal]\ncolor=keep\n";
-    fs::write(&config, personal).unwrap();
-    fs::set_permissions(&config, fs::Permissions::from_mode(0o640)).unwrap();
-    let old_rev = revision("RC2", "DOROSHELL_TEST_RC2_RUNTIME");
-    call(
-        &old.join("bin/doroshell-maintenance"),
-        &["bootstrap", "--apply", "--no-packages"],
-    );
-    let old_record = h.selection();
-    let old_config = fs::read(&config).unwrap();
-    assert!(old_record.starts_with(&old_rev));
-    let update = h.h.join(".local/bin/doroshell-update");
-    let theme = h.root().join("current/bin/doroshell-theme");
-    let next = revision("Rust", "DOROSHELL_TEST_RUST_RUNTIME");
-    call(&update, &["--no-packages"]);
-    assert!(h.selection().starts_with(&next));
-    assert!(fs::read_to_string(&config)
-        .unwrap()
-        .lines()
-        .any(|line| line.starts_with("window_manager=") && line.ends_with("doroshell-xfwm4")));
-    let autostart =
-        h.h.join(".config/autostart/doroshell-display-restore.desktop");
-    let saved = h.h.join(".config/doroshell/display.json");
-    let settings = br#"{"vsync":0,"scale":125}"#;
-    fs::write(&saved, settings).unwrap();
-    fs::set_permissions(&saved, fs::Permissions::from_mode(0o640)).unwrap();
-    let entry = fs::read_to_string(&autostart).unwrap();
-    assert!(entry.lines().any(|line| line.starts_with("Exec=")
-        && line.contains("doroshell-display")
-        && line.ends_with(" restore")));
-    call(&theme, &["--apply", "polar"]);
-    call(
-        &h.root().join("current/bin/doroshell-maintenance"),
-        &["rollback"],
-    );
-    assert_eq!(h.selection(), old_record);
-    assert!(!autostart.exists());
-    assert_eq!(fs::read(&saved).unwrap(), settings);
-    assert_eq!(fs::read(&config).unwrap(), old_config);
-    assert!(String::from_utf8(call(&theme, &["--status"]).stdout)
-        .unwrap()
-        .contains("polar"));
-    call(&theme, &["--apply", "polar"]); // The predecessor must actually accept its restored receipt.
-    call(&update, &["--no-packages"]);
-    assert!(autostart.is_file());
-    call(&h.h.join(".local/bin/doroshell-remove"), &[]);
-    assert!(!autostart.exists());
-    assert_eq!(fs::read(&saved).unwrap(), settings);
-    assert_eq!(
-        fs::metadata(&saved).unwrap().permissions().mode() & 0o777,
-        0o640
-    );
-    assert_eq!(fs::read_to_string(&config).unwrap(), personal);
-    assert_eq!(
-        fs::metadata(&config).unwrap().permissions().mode() & 0o777,
-        0o640
-    );
-    assert!(!h.h.join("packages-changed").exists());
 }
 
 #[test]

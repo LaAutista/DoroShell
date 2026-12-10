@@ -102,7 +102,7 @@ pub fn run(home: &Path, bin: &Path, action: Action) -> Result<()> {
     }
     if job.is_null() {
         if action == Action::Stage && wants()? {
-            cli::switch_launcher_files(home, bin, SCOPE, "apply", false)?;
+            cli::switch_launcher_files(home, bin, SCOPE, "apply")?;
         }
         return Ok(());
     }
@@ -114,12 +114,12 @@ pub fn run(home: &Path, bin: &Path, action: Action) -> Result<()> {
         return Ok(());
     }
     if action == Action::Release || !path(home, THEME)?.try_exists()? {
-        return cli::switch_launcher_files(home, bin, SCOPE, "undo", false);
+        return cli::switch_launcher_files(home, bin, SCOPE, "undo");
     }
-    cli::check(home, &job["files"], "after", "after", false)?;
+    cli::check(home, &job["files"])?;
     if !has_records(home)? {
         if action == Action::Stage {
-            return cli::switch_launcher_files(home, bin, SCOPE, "apply", false);
+            return cli::switch_launcher_files(home, bin, SCOPE, "apply");
         }
         adopt(home, bin)?;
     }

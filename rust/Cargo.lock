@@ -1269,21 +1269,12 @@ dependencies = [
 [[package]]
 name = "doroshell-migrate"
 version = "0.4.0-dev"
-dependencies = [
- "doroshell-route",
- "doroshell-setup",
- "roxmltree",
- "serde_json",
- "sha2",
- "tempfile",
-]
 
 [[package]]
 name = "doroshell-modules"
 version = "0.4.0-dev"
 dependencies = [
  "doroshell-setup",
- "roxmltree",
  "serde",
  "serde_json",
  "tempfile",
@@ -1381,8 +1372,6 @@ version = "0.4.0-dev"
 dependencies = [
  "base64",
  "libc",
- "regex",
- "roxmltree",
  "serde_json",
  "tempfile",
 ]

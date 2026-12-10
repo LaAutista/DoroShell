@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the same Rust updater on a clean desktop and on existing RC2 installs.
+# Build the same Rust updater on a clean desktop and on existing installs.
 set -euo pipefail
 if [[ $# == 1 && ( $1 == --help || $1 == -h ) ]]; then
     echo 'Usage: bootstrap.sh [--apply|--plan|--recover|--prerequisites] [--remove] [--channel stable|development] [--ref REV] [--home PATH] [--no-packages] [--panel panelN] [--modules NAME...] [--with NAME]'
@@ -17,13 +17,13 @@ raw=https://raw.githubusercontent.com/LaAutista/DoroShell/main
 cat >"$d/inputs" <<'INPUTS'
 c7ad7ad310a0b5c08829a8d49bc980005c3deaec7cfa478ec8893f8b94ab1557  rust/doroshell-maintenance/bootstrap/Cargo.toml
 78ef083c9836661233f19e6e5ca91c52cde4c5577f745c72bd4ec0e453093466  rust/doroshell-maintenance/bootstrap/Cargo.lock
-97c63e4f1f1e600515eec7adecdd1d7c5d23242adee8369faca698bbcf421dd1  rust/doroshell-maintenance/src/main.rs
+eba13b1c2b65ceda49a0ef6e6fac9317985709001b89bcba4c14358a4066e689  rust/doroshell-maintenance/src/main.rs
 6b6aeabd483bea201835c5e2aba197ec742a8a6562e994dcb37c910e9ce5fe7b  rust/doroshell-maintenance/src/io.rs
 c0bc13a142d454fe5ae1a58ae4d0294219bfe2305dff48865d2c045a48cda74a  rust/doroshell-maintenance/src/bundle.rs
-079bbb0fb3e90bc7aaed9179d566ce2e22597185deee60969858b86ee54b43a8  rust/doroshell-maintenance/src/cli.rs
+358f6a3cfb371a9b510c60aa280a18be2b29593333a26bd1cf92f11612526c7c  rust/doroshell-maintenance/src/cli.rs
 d740a0b8254769184a9c619879b33093122c2b2361c838ba0a7be8c1ff862c03  rust/doroshell-maintenance/src/gamer.rs
-ed3168ce678535699d1798c6f35401d0d39de08d2b828643838e473ea28a685a  rust/doroshell-maintenance/src/transaction.rs
-4e708fad128130eb3866e88d46ca09ac649c23b074ccf3d470d50cbd6e9b8de2  rust/doroshell-check/src/packages.rs
+31bf513a80b7af45a98ef117c0865097b88708d1f1b6742bab474cd8cfa707f2  rust/doroshell-maintenance/src/transaction.rs
+12c6b2d8abf5213851b2fdbe3313e9081fc498c30984dfde0bfcf3387ccdd5b5  rust/doroshell-check/src/packages.rs
 INPUTS
 while read -r hash file; do
     mkdir -p -- "$d/$(dirname -- "$file")"
@@ -45,7 +45,7 @@ fi
 if ! working_rust; then
     # Package changes require an actual install request, including on a Rust-free desktop.
     mode=plan; mode_set=0; removing=0; allow_packages=1; selected_home=$HOME
-    channel=''; ref=''; pinned=''; panel=''; scoped=0
+    channel=''; ref=''; panel=''; scoped=0
     args=("$@")
     invalid() { echo "Invalid bootstrap arguments: $*" >&2; exit 2; }
     module() {
@@ -65,12 +65,11 @@ if ! working_rust; then
                 shift; [[ -n ${1:-} && $1 != -* ]] || invalid 'missing module'
                 while (($#)) && [[ $1 != -* ]]; do module "$1" base; shift; done
                 scoped=1; continue ;;
-            --channel|--ref|--rc2-revision|--home|--with|--panel)
+            --channel|--ref|--home|--with|--panel)
                 [[ -n ${2:-} && $2 != -* ]] || invalid "missing value for $1"
                 case "$1" in
                     --channel) [[ -z $channel && $2 =~ ^(development|stable)$ ]] || invalid "$1"; channel=$2 ;;
                     --ref) [[ -z $ref && $2 =~ ^[[:alnum:]][[:alnum:]._/-]{0,199}$ && $2 != *..* && $2 != *//* && $2 != */ ]] || invalid "$1"; ref=$2 ;;
-                    --rc2-revision) [[ -z $pinned && $2 =~ ^[0-9a-f]{40}$ ]] || invalid "$1"; pinned=$2 ;;
                     --home) selected_home=$2 ;;
                     --panel) [[ $2 =~ ^panel[1-9][0-9]*$ ]] || invalid "$1"; panel=$2 ;;
                     --with) module "$2" with; scoped=1 ;;
@@ -80,8 +79,6 @@ if ! working_rust; then
         esac
         shift
     done
-    [[ -z $pinned || -z $ref || $pinned == "$ref" ]] || invalid 'conflicting revision'
-    [[ $ref != "$pinned" ]] || ref=''
     [[ $channel != stable || -z $ref ]] || invalid 'stable channel and --ref'
     [[ -d $selected_home && -O $selected_home && $(realpath -e -- "$selected_home") == "$selected_home" ]] || invalid 'invalid home directory'
     (( EUID != 0 )) || invalid 'run as the desktop user'
@@ -101,7 +98,7 @@ if ! working_rust; then
         invalid 'no installed native updater'
     fi
     [[ $mode == apply || $mode == plan || ( -z $panel && $scoped == 0 ) ]] || invalid 'options require --apply or --plan'
-    if [[ $mode != prerequisites && ! -f $selected_home/.local/state/doroshell-native/core.json && ! -f $selected_home/.local/state/doroshell-native/migration.json ]]; then
+    if [[ $mode != prerequisites && ! -f $selected_home/.local/state/doroshell-native/core.json ]]; then
         # Same installation boundary as the Rust helper, before asking pacman for the compiler.
         . /etc/os-release
         [[ ${ID:-} == arch || " ${ID_LIKE:-} " == *' arch '* ]] || invalid 'Arch-based distribution required'

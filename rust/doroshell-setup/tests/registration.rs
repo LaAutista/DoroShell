@@ -166,8 +166,6 @@ fn desktop_hook_hashes_and_personal_command() {
 #[test]
 fn session_keeps_custom_shortcuts_and_uses_native_tiling() {
     let t = Sandbox::new();
-    let old = b"<openbox_config><keyboard/></openbox_config>";
-    put(&t.file(OLD), old, 0o640);
     put(&t.file(KEYS), BINDINGS.as_bytes(), 0o640);
     let session =
         b"[General]\nwindow_manager=mywm\nleave_alone=yes\n[Environment]\nGTK_THEME=personal\n";
@@ -176,8 +174,6 @@ fn session_keeps_custom_shortcuts_and_uses_native_tiling() {
     assert!(!t.receipt("session").exists());
     t.call(&["--session", "--apply"], true);
     t.call(&["--session", "--apply"], true);
-    assert_eq!(fs::read(t.file(OLD)).unwrap(), old);
-    assert!(!t.file(SNAP).exists());
     assert!(t.contents(WM).contains(&format!(
         "window_manager={}\nleave_alone=yes",
         t.file(LAUNCHER).display()
@@ -230,7 +226,6 @@ fn session_keeps_custom_shortcuts_and_uses_native_tiling() {
     );
     t.call(&["--session", "--apply"], false);
     assert!(!t.receipt("session").exists());
-    assert_eq!(fs::read(t.file(OLD)).unwrap(), old);
 }
 #[test]
 fn refresh_and_remove_shortcut_groups_preserve_the_file_manager_and_personal_bindings() {
@@ -269,82 +264,78 @@ fn workspace_property_merge_rejects_compositor_conflict_and_preserves_original_x
     let t = Sandbox::new();
     let original = r#"<?xml version="1.0"?><channel name='xfwm4' version='1.0'><!-- original --><property name='general' type='empty'><property name='use_compositing' type='bool' value='true'/><property name='keyboard' type='string' value='special'/></property></channel>"#;
     put(&t.file(xfconf::FILE), original.as_bytes(), 0o640);
-    t.call(&["--scope", "wm", "--apply"], true);
+    t.call(&["--scope", "snap", "--apply"], true);
     let saved = t.contents(xfconf::FILE);
     let edit =
         xfconf::with_property(&saved, "/general/use_compositing", "bool", Some("true")).unwrap();
     put(&t.file(xfconf::FILE), edit.as_bytes(), 0o640);
-    t.call(&["--scope", "wm", "--undo"], false);
+    t.call(&["--scope", "snap", "--undo"], false);
     put(&t.file(xfconf::FILE), saved.as_bytes(), 0o640);
-    t.call(&["--scope", "wm", "--undo"], true);
+    t.call(&["--scope", "snap", "--undo"], true);
     assert_eq!(
         read(&t.file(xfconf::FILE)).unwrap(),
         present(original.as_bytes(), 0o640)
     );
-    assert!(!t.file(WM).exists() && !t.file(OLD).exists());
+    assert!(!t.file(WM).exists());
 }
-fn old_scope(t: &Sandbox) -> (Value, String) {
-    let orig = "<openbox_config><keyboard>\n</keyboard></openbox_config>\n";
-    let block="\n<!-- DoroShell native snapping -->\n".to_owned()+&["Left","Right","Down"].iter().map(|k|format!("<keybind key=\"W-{k}\"><action name=\"Execute\"><command>'/old/doroshell-snap' test</command></action></keybind>\n")).collect::<String>();
-    let after = orig.replace("</keyboard>", &(block + "</keyboard>"));
-    let desktop = b"[Desktop Entry]\nName=DoroShell edge snapping\nExec=/old/doroshell-snap\n";
-    let rows = json!({(OLD):{"original":present(orig.as_bytes(),0o640),"previous":present(orig.as_bytes(),0o640),"after":present(after.as_bytes(),0o640)},(SNAP):{"original":absent(),"previous":absent(),"after":present(desktop,0o644)}});
-    let j = json!({"version":1,"phase":"installed","files":rows});
-    put(&t.receipt("snap"), &serde_json::to_vec(&j).unwrap(), 0o600);
-    put(&t.file(OLD), after.as_bytes(), 0o640);
-    put(&t.file(SNAP), desktop, 0o644);
-    (j, after)
-}
+const RC2_RC: &str = "<openbox_config><keyboard>\n</keyboard></openbox_config>\n";
+const RC2_SNAP: &[u8] =
+    b"[Desktop Entry]\nName=DoroShell edge snapping\nExec=/old/doroshell-snap\n";
 #[test]
-fn rc2_restore_to_previous_executable_or_remove_fully() {
+fn converted_rc2_snap_receipt_retires_openbox_rows_and_pure_rc2_receipt_is_refused() {
     let t = Sandbox::new();
-    let (j, old) = old_scope(&t);
-    let archived = fs::read(t.receipt("snap")).unwrap();
-    let xml = old.replace(
+    let rc = present(RC2_RC.as_bytes(), 0o640);
+    let snap = present(RC2_SNAP, 0o644);
+    let rows = json!({(OLD):{"original":rc,"previous":rc,"after":rc},(SNAP):{"original":absent(),"previous":absent(),"after":snap}});
+    let rc2 = json!({"version":1,"phase":"installed","files":rows});
+    put(
+        &t.receipt("snap"),
+        &serde_json::to_vec(&rc2).unwrap(),
+        0o600,
+    );
+    write(&t.file(SNAP), &snap).unwrap();
+    let personal = RC2_RC.replace(
         "<keyboard>",
         "<theme><name>personal</name></theme><keyboard>",
     );
-    put(&t.file(OLD), xml.as_bytes(), 0o640);
+    put(&t.file(OLD), personal.as_bytes(), 0o640);
+    let saved = fs::read(t.receipt("snap")).unwrap();
+    for op in ["--apply", "--undo", "--recover"] {
+        t.call(&["--scope", "snap", op], false);
+        assert_eq!(fs::read(t.receipt("snap")).unwrap(), saved);
+    }
+    assert!(!t.file(WM).exists() && t.file(SNAP).exists());
+    // A Rust conversion put both rows back to their originals and archived the old receipt.
+    fs::remove_file(t.receipt("snap")).unwrap();
+    fs::remove_file(t.file(SNAP)).unwrap();
     t.call(&["--scope", "snap", "--apply"], true);
-    assert!(!t.file(SNAP).exists());
-    assert!(!t.contents(OLD).contains("DoroShell"));
-    assert!(t.contents(OLD).contains("personal"));
-    t.call(&["--restore-rc2-session"], true);
-    t.call(&["--restore-rc2-session"], true);
-    assert_eq!(fs::read(t.receipt("snap")).unwrap(), archived);
-    assert_eq!(t.contents(OLD), xml);
-    assert!(!t.file(WM).exists());
-    assert_eq!(read(&t.file(SNAP)).unwrap(), j["files"][SNAP]["after"]);
-    t.call(&["--scope", "snap", "--apply"], true);
-    let mut journal = t.get("snap");
-    journal["phase"] = json!("restoring-rc2");
-    put(
-        &t.receipt("snap"),
-        &serde_json::to_vec(&journal).unwrap(),
-        0o600,
-    );
-    write(&t.file(SNAP), &j["files"][SNAP]["after"]).unwrap();
-    t.call(&["--scope", "snap", "--recover"], true);
-    assert_eq!(fs::read(t.receipt("snap")).unwrap(), archived);
+    let mut j = t.get("snap");
+    j["files"][OLD] = json!({"original":rc,"previous":rc,"after":rc});
+    j["files"][SNAP] = json!({"original":absent(),"previous":snap,"after":absent()});
+    j["legacy"] = present(&saved, 0o600);
+    put(&t.receipt("snap"), &serde_json::to_vec(&j).unwrap(), 0o600);
     t.call(&["--scope", "snap", "--apply"], true);
     t.call(&["--scope", "snap", "--undo"], true);
     assert!(!t.file(SNAP).exists() && !t.file(WM).exists() && !t.receipt("snap").exists());
-    assert!(t.contents(OLD).contains("personal"));
+    assert_eq!(t.contents(OLD), personal);
 }
 #[test]
 fn malformed_receipt_and_symlink_refused_before_mutation() {
     let t = Sandbox::new();
-    let (mut j, old) = old_scope(&t);
-    j["files"][".ssh/config"] = j["files"][SNAP].clone();
+    t.call(&["--scope", "snap", "--apply"], true);
+    let mut j = t.get("snap");
+    j["files"][".ssh/config"] = j["files"][WM].clone();
     put(&t.receipt("snap"), &serde_json::to_vec(&j).unwrap(), 0o600);
-    t.call(&["--scope", "snap", "--apply"], false);
-    assert_eq!(t.contents(OLD), old);
-    assert!(!t.file(WM).exists());
-    fs::remove_file(t.receipt("snap")).unwrap();
-    fs::create_dir(t.file(".config/xfce4")).unwrap();
+    let session = t.contents(WM);
+    for op in ["--apply", "--undo"] {
+        t.call(&["--scope", "snap", op], false);
+        assert_eq!(t.contents(WM), session);
+    }
+    let t = Sandbox::new();
+    fs::create_dir_all(t.file(".config/xfce4")).unwrap();
     symlink(t._tmp.path(), t.file(".config/xfce4/xfconf")).unwrap();
-    t.call(&["--scope", "wm", "--apply"], false);
-    assert!(!t.receipt("wm").exists());
+    t.call(&["--scope", "snap", "--apply"], false);
+    assert!(!t.receipt("snap").exists());
     assert!(!t.file(WM).exists());
 }
 #[test]
@@ -354,7 +345,7 @@ fn wm_login_updates_only_owned_values_and_never_runs_during_setup() {
     put(&t.bin.join("xfconf-query"), script, 0o755);
     t.call(&["--wm-login"], true);
     assert!(!t.file("probe").exists());
-    t.call(&["--scope", "wm", "--apply"], true);
+    t.call(&["--scope", "snap", "--apply"], true);
     assert!(!t.file("probe").exists());
     t.call(&["--wm-login"], false); // an implicit bus must not be auto-discovered
     assert!(!t.file("probe").exists());
@@ -392,18 +383,14 @@ esac
     assert!(login().output().unwrap().status.success());
     let log = t.contents("probe");
     assert!(log.contains("use_compositing -s false") && log.contains("tile_on_move -s true"));
-    t.call(&["--restore-rc2-session"], true);
-    assert!(t.receipt("wm").exists()); // independently installed scope
-    t.call(&["--scope", "wm", "--undo"], true);
+    t.call(&["--scope", "snap", "--undo"], true);
     t.call(&["--wm-login"], true);
     assert_eq!(t.contents("probe"), log);
 }
 
 #[test]
-fn prerequisites_checked_before_wm_selection_or_legacy_retirement() {
+fn prerequisites_checked_before_wm_selection() {
     let t = Sandbox::new();
-    let (_, xml) = old_scope(&t);
-    let old = fs::read(t.receipt("snap")).unwrap();
     let call = |args: &[&str], want: bool| {
         let out = t.cmd().env("PATH", &t.bin).args(args).output().unwrap();
         assert_eq!(
@@ -422,60 +409,21 @@ fn prerequisites_checked_before_wm_selection_or_legacy_retirement() {
         assert!(String::from_utf8(e)
             .unwrap()
             .contains("one-click installer"));
-        assert_eq!(old, fs::read(t.receipt("snap")).unwrap());
-        assert!(!t.file(WM).exists());
-        assert_eq!(t.contents(OLD), xml);
+        assert!(!t.receipt("snap").exists() && !t.file(WM).exists());
         fs::rename(t.bin.join("held"), p).unwrap();
     }
     call(&["--scope", "snap", "--apply"], true);
+    // Undo needs neither program.
     fs::remove_file(t.bin.join("xfwm4")).unwrap();
-    call(&["--restore-rc2-session"], true);
-    assert_eq!(old, fs::read(t.receipt("snap")).unwrap());
-}
-#[test]
-fn migrated_python_workspace_and_later_acquisition_use_actual_previous_value() {
-    let t = Sandbox::new();
-    let key = "/general/workspace_count";
-    t.call(&["--scope", "wm", "--apply"], true);
-    let personal = xfconf::with_property(&t.contents(xfconf::FILE), key, "int", Some("7")).unwrap();
-    put(&t.file(xfconf::FILE), personal.as_bytes(), 0o644);
-    t.call(
-        &["--scope", "wm", "--legacy-single-desktop", "--apply"],
-        false,
-    );
-    put(&t.receipt("migration"), b"{\"wm\":true}", 0o600);
-    t.call(
-        &["--scope", "wm", "--legacy-single-desktop", "--apply"],
-        true,
-    );
-    assert_eq!(t.get("wm")["legacy_single_desktop"], true);
-    assert_eq!(
-        xfconf::property(&t.contents(xfconf::FILE), key)
-            .unwrap()
-            .unwrap()
-            .1,
-        "1"
-    );
-    t.call(&["--scope", "wm", "--apply"], true);
-    t.call(&["--restore-rc2-session"], true);
-    let xml = t.contents(xfconf::FILE);
-    assert_eq!(xfconf::property(&xml, key).unwrap().unwrap().1, "7");
-    assert!(xfconf::property(&xml, "/general/tile_on_move")
-        .unwrap()
-        .is_none());
-    put(&t.receipt("modules/single-desktop"), b"{}", 0o600);
-    t.call(
-        &["--scope", "wm", "--legacy-single-desktop", "--apply"],
-        false,
-    );
-    assert!(!t.receipt("wm").exists());
+    call(&["--scope", "snap", "--undo"], true);
+    assert!(!t.receipt("snap").exists() && !t.file(WM).exists());
 }
 #[test]
 fn one_shot_survives_release_replacement_and_protects_current_login() {
     let t = Sandbox::new();
     let xml = xfconf::with_property("", "/general/use_compositing", "bool", Some("true")).unwrap();
     put(&t.file(xfconf::FILE), xml.as_bytes(), 0o640);
-    t.call(&["--scope", "wm", "--apply"], true);
+    t.call(&["--scope", "snap", "--apply"], true);
     put(
         &t.bin.join("gdbus"),
         br#"#!/bin/sh
@@ -541,12 +489,12 @@ esac
     // live daemon confirms the installed values without changing this session.
     put(&t.file(xfconf::FILE), xml.as_bytes(), 0o640);
     let setup = t.bin.join("doroshell-setup");
-    call(&setup, &["--scope", "wm", "--undo"], "old");
+    call(&setup, &["--scope", "snap", "--undo"], "old");
     let helper = t.file(".local/state/doroshell-native/wm-restore-helper");
     let entry = t.file(".config/autostart/doroshell-restore-window-manager.desktop");
     assert!(entry.is_file() && helper.is_file());
     assert_eq!(t.contents("use_compositing"), "false");
-    assert!(!t.receipt("wm").exists());
+    assert!(!t.receipt("snap").exists());
     fs::remove_file(setup).unwrap();
     call(&helper, &["--wm-restore-login"], "old");
     assert!(entry.is_file());
@@ -560,37 +508,6 @@ esac
 }
 
 #[test]
-fn cancelled_downgrade_reinstates_releases_exact_newly_acquired_scope() {
-    for scope in ["snap", "session"] {
-        let t = Sandbox::new();
-        let args = if scope == "session" {
-            vec!["--session", "--apply"]
-        } else {
-            vec!["--scope", "snap", "--apply"]
-        };
-        t.call(&args, true);
-        let before = read(&t.receipt(scope)).unwrap();
-        t.call(&["--restore-rc2-session"], true);
-        assert!(!t.file(WM).exists() && !t.receipt(scope).exists());
-        assert!(t.receipt("rc2-session-reapply").exists());
-        // External edits made after suspension cannot be overwritten. Scope
-        // acquisition remains cancellable with a retry after resolving them.
-        let entry = t.file(".config/autostart/doroshell-xfwm-settings.desktop");
-        put(&entry, b"# personal", 0o600);
-        t.call(&["--cancel-rc2-session"], false);
-        assert_eq!(fs::read(&entry).unwrap(), b"# personal");
-        fs::remove_file(&entry).unwrap();
-        t.call(&["--cancel-rc2-session"], true);
-        t.call(&["--cancel-rc2-session"], true);
-        assert_eq!(read(&t.receipt(scope)).unwrap(), before);
-        assert!(!t.receipt("rc2-session-reapply").exists());
-        assert!(t
-            .contents(WM)
-            .contains(&format!("window_manager={}", t.file(LAUNCHER).display())));
-    }
-}
-
-#[test]
 fn expired_session_address_permits_offline_restore() {
     let t = Sandbox::new();
     let address = format!("unix:path={}", t._tmp.path().join("closed.sock").display());
@@ -600,11 +517,11 @@ fn expired_session_address_permits_offline_restore() {
                 std::os::unix::net::UnixListener::bind(t._tmp.path().join("closed.sock")).unwrap(),
             );
         }
-        t.call(&["--scope", "wm", "--apply"], true);
+        t.call(&["--scope", "snap", "--apply"], true);
         let result = t
             .cmd()
             .env("DBUS_SESSION_BUS_ADDRESS", &address)
-            .args(["--scope", "wm", "--undo"])
+            .args(["--scope", "snap", "--undo"])
             .output()
             .unwrap();
         assert!(
@@ -613,7 +530,9 @@ fn expired_session_address_permits_offline_restore() {
             String::from_utf8_lossy(&result.stderr)
         );
         assert!(
-            !t.receipt("wm").exists() && !t.receipt("wm-restore").exists() && !t.file(WM).exists()
+            !t.receipt("snap").exists()
+                && !t.receipt("wm-restore").exists()
+                && !t.file(WM).exists()
         );
     }
 }
@@ -621,8 +540,8 @@ fn expired_session_address_permits_offline_restore() {
 #[test]
 fn xfwm4_launcher_runs_one_real_command_and_upgrades_previous_receipt() {
     let t = Sandbox::new();
-    t.call(&["--scope", "wm", "--apply"], true);
-    let mut old = t.get("wm");
+    t.call(&["--scope", "snap", "--apply"], true);
+    let mut old = t.get("snap");
     let old_selection = present(b"[General]\nwindow_manager=xfwm4\n", 0o644);
     old["files"]
         .as_object_mut()
@@ -632,9 +551,13 @@ fn xfwm4_launcher_runs_one_real_command_and_upgrades_previous_receipt() {
     old["files"][WM]["after"] = old_selection.clone();
     write(&t.file(WM), &old_selection).unwrap();
     fs::remove_file(t.file(LAUNCHER)).unwrap();
-    put(&t.receipt("wm"), &serde_json::to_vec(&old).unwrap(), 0o600);
-    t.call(&["--scope", "wm", "--apply"], true);
-    assert!(t.get("wm")["files"][LAUNCHER].is_object());
+    put(
+        &t.receipt("snap"),
+        &serde_json::to_vec(&old).unwrap(),
+        0o600,
+    );
+    t.call(&["--scope", "snap", "--apply"], true);
+    assert!(t.get("snap")["files"][LAUNCHER].is_object());
     assert!(!t.contents(WM).contains("PATH="));
     let wrapper = t.file(LAUNCHER);
     let log = t.file("wm-args");
@@ -651,7 +574,7 @@ fn xfwm4_launcher_runs_one_real_command_and_upgrades_previous_receipt() {
         .unwrap()
         .success());
     assert_eq!(fs::read(log).unwrap(), b"--compositor=off\n");
-    t.call(&["--scope", "wm", "--undo"], true);
+    t.call(&["--scope", "snap", "--undo"], true);
     assert!(!t.file(WM).exists() && !t.file(LAUNCHER).exists());
 }
 
@@ -663,31 +586,31 @@ fn managed_pre_dpi_launcher_upgrades_and_undo_restores_the_original_session() {
         0o640,
     );
     write(&t.file(WM), &original).unwrap();
-    t.call(&["--scope", "wm", "--apply"], true);
+    t.call(&["--scope", "snap", "--apply"], true);
     let old = present(b"#!/bin/sh\nexec xfwm4 --compositor=off\n", 0o755);
-    let mut receipt = t.get("wm");
+    let mut receipt = t.get("snap");
     receipt["files"][LAUNCHER]["after"] = old.clone();
     put(
-        &t.receipt("wm"),
+        &t.receipt("snap"),
         &serde_json::to_vec(&receipt).unwrap(),
         0o600,
     );
     put(&t.file(LAUNCHER), b"# personal launcher\n", 0o755);
-    t.call(&["--scope", "wm", "--apply"], false);
+    t.call(&["--scope", "snap", "--apply"], false);
     assert_eq!(t.contents(LAUNCHER), "# personal launcher\n");
     write(&t.file(LAUNCHER), &old).unwrap();
 
-    t.call(&["--scope", "wm", "--apply"], true);
-    let upgraded = t.get("wm");
+    t.call(&["--scope", "snap", "--apply"], true);
+    let upgraded = t.get("snap");
     assert_eq!(upgraded["files"][LAUNCHER]["previous"], old);
     assert_eq!(
         upgraded["files"][LAUNCHER]["after"],
         read(&t.file(LAUNCHER)).unwrap()
     );
     assert!(t.contents(LAUNCHER).contains("restore-dpi"));
-    t.call(&["--scope", "wm", "--apply"], true);
-    assert_eq!(t.get("wm"), upgraded);
-    t.call(&["--scope", "wm", "--undo"], true);
+    t.call(&["--scope", "snap", "--apply"], true);
+    assert_eq!(t.get("snap"), upgraded);
+    t.call(&["--scope", "snap", "--undo"], true);
     assert_eq!(read(&t.file(WM)).unwrap(), original);
     assert!(!t.file(LAUNCHER).exists());
 }
@@ -695,7 +618,7 @@ fn managed_pre_dpi_launcher_upgrades_and_undo_restores_the_original_session() {
 #[test]
 fn xfwm4_starts_after_the_dpi_attempt_even_if_the_helper_fails_or_hangs() {
     let t = Sandbox::new();
-    t.call(&["--scope", "wm", "--apply"], true);
+    t.call(&["--scope", "snap", "--apply"], true);
     let helper = t.bin.join("doroshell-display");
     put(
         &t.bin.join("xfwm4"),
@@ -747,7 +670,7 @@ fn window_manager_reads_the_saved_dpi_at_startup() {
     let t = Sandbox::new();
     let display = std::env::var_os("DOROSHELL_TEST_DISPLAY").expect("Set DOROSHELL_TEST_DISPLAY");
     fs::copy(display, t.bin.join("doroshell-display")).unwrap();
-    t.call(&["--scope", "wm", "--apply"], true);
+    t.call(&["--scope", "snap", "--apply"], true);
     // Observe what the WM inherits at exec, before any LXQt autostart can repair it.
     put(
         &t.bin.join("xfwm4"),
@@ -821,18 +744,18 @@ fn spaced_home_preserves_lxqt_environment_including_personal_path_changes() {
             source += &format!("PATH={p}\n");
         }
         put(&t.file(WM), source.as_bytes(), 0o640);
-        t.call(&["--scope", "wm", "--apply"], true);
+        t.call(&["--scope", "snap", "--apply"], true);
         let conf = t.contents(WM);
         assert!(conf.contains("QT_SCALE_FACTOR=1.25") && conf.contains("GDK_DPI_SCALE=1.5"));
         assert!(conf.contains("window_manager=doroshell-xfwm4"));
         assert!(conf.contains(r#"\"$HOME/.local/share/doroshell/xfwm-launch\":"#));
-        t.call(&["--scope", "wm", "--apply"], true);
-        t.call(&["--scope", "wm", "--undo"], true);
+        t.call(&["--scope", "snap", "--apply"], true);
+        t.call(&["--scope", "snap", "--undo"], true);
         assert_eq!(
             read(&t.file(WM)).unwrap(),
             present(source.as_bytes(), 0o640)
         );
-        t.call(&["--scope", "wm", "--apply"], true);
+        t.call(&["--scope", "snap", "--apply"], true);
         let edited = t
             .contents(WM)
             .replace("KEEP=one", "KEEP=two")
@@ -844,8 +767,8 @@ fn spaced_home_preserves_lxqt_environment_including_personal_path_changes() {
             edited.replace(r#"\"$PATH\""#, "/opt/personal:/usr/bin")
         };
         put(&t.file(WM), edited.as_bytes(), 0o640);
-        t.call(&["--scope", "wm", "--apply"], true);
-        t.call(&["--scope", "wm", "--undo"], true);
+        t.call(&["--scope", "snap", "--apply"], true);
+        t.call(&["--scope", "snap", "--undo"], true);
         let out = t.contents(WM);
         assert!(
             out.contains("KEEP=two")

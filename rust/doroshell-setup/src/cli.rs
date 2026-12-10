@@ -32,7 +32,7 @@ fn validate_files(j: &Value) -> Result<()> {
     if j["version"] != 1
         || !matches!(
             j["phase"].as_str(),
-            Some("installed" | "applying" | "undoing" | "restoring-rc2")
+            Some("installed" | "applying" | "undoing")
         )
     {
         return Err("Invalid launcher journal".into());
@@ -51,22 +51,25 @@ fn validate_files(j: &Value) -> Result<()> {
     }
     Ok(())
 }
-fn legacy(j: &Value) -> Result<Value> {
-    let archived = &j["legacy"];
-    validate(archived)?;
-    if archived["mode"] != 0o600 {
-        return Err("Unsafe legacy receipt".into());
+// A 0.3.0-rc.2 receipt owns Openbox files. Converting it to Rust already put
+// them back and archived the old receipt for a downgrade that no longer exists.
+fn retire_openbox(j: &mut Value) -> Result<()> {
+    let converted = j
+        .as_object_mut()
+        .ok_or("Invalid launcher journal")?
+        .remove("legacy")
+        .is_some();
+    let files = j["files"]
+        .as_object_mut()
+        .ok_or("Missing launcher inventory")?;
+    for k in [OLD_RC, OLD_SNAP] {
+        if let Some(row) = files.remove(k) {
+            if !converted || row["after"] != row["original"] {
+                return Err("This receipt belongs to DoroShell 0.3.0-rc.2 on Openbox, which this release no longer supports. Remove that installation with its own remover first.".into());
+            }
+        }
     }
-    let old: Value = serde_json::from_slice(&bytes(archived)?)?;
-    validate_files(&old)?;
-    if old["phase"] != "installed" || old.as_object().map(|o| o.len()) != Some(3) {
-        return Err("Invalid archived legacy receipt".into());
-    }
-    Ok(old)
-}
-pub(crate) fn is_legacy(j: &Value, scope: &str) -> Result<bool> {
-    let old: BTreeSet<_> = old_names(scope).into_iter().collect();
-    Ok(!old.is_empty() && old == keys(j)?)
+    Ok(())
 }
 pub(crate) fn load(file: &Path, scope: &str) -> Result<(Value, Value)> {
     let disk = read_limit(file, 16 * 1024 * 1024)?;
@@ -76,21 +79,11 @@ pub(crate) fn load(file: &Path, scope: &str) -> Result<(Value, Value)> {
     if disk["mode"] != 0o600 {
         return Err("Unsafe native launcher receipt permissions".into());
     }
-    let j: Value = serde_json::from_slice(&bytes(&disk)?)?;
-    validate_scope(scope, &j)?;
-    Ok((disk, j))
-}
-pub(crate) fn validate_scope(scope: &str, j: &Value) -> Result<()> {
-    validate_files(j)?;
+    let mut j: Value = serde_json::from_slice(&bytes(&disk)?)?;
+    retire_openbox(&mut j)?;
+    validate_files(&j)?;
     let mut expected: BTreeSet<_> = entries(scope)?.iter().map(Entry::key).collect();
-    let old = is_legacy(&j, scope)?;
-    if j.get("legacy").is_some() {
-        if !is_legacy(&legacy(&j)?, scope)? {
-            return Err("Unexpected legacy launcher inventory".into());
-        }
-        expected.extend(old_names(scope));
-    }
-    let inventory = keys(j)?;
+    let inventory = keys(&j)?;
     // Receipts made before the per-home Xfwm4 executable selected bare xfwm4.
     if !inventory.contains(WM_LAUNCHER)
         && j["files"][SESSION]["after"].is_object()
@@ -98,66 +91,36 @@ pub(crate) fn validate_scope(scope: &str, j: &Value) -> Result<()> {
     {
         expected.remove(WM_LAUNCHER);
     }
-    if (!old && inventory != expected)
-        || (old && j.get("legacy").is_some())
-        || (j.get("legacy_single_desktop").is_some()
-            && (scope != "wm" || j["legacy_single_desktop"] != true))
-        || j.as_object().map(|v| v.len())
-            != Some(
-                3 + usize::from(j.get("legacy").is_some())
-                    + usize::from(j.get("legacy_single_desktop").is_some()),
-            )
-        || j["phase"] == "restoring-rc2" && j.get("legacy").is_none()
-    {
+    if inventory != expected || j.as_object().map(|v| v.len()) != Some(3) {
         return Err("Invalid launcher journal inventory".into());
     }
     for (key, row) in j["files"].as_object().unwrap() {
-        if matches!(
-            key.as_str(),
-            UPDATE_COMMAND | REMOVE_COMMAND | crate::appearance_upgrade::ENTRY
-        ) && row["original"] != absent()
-        {
+        if key == crate::appearance_upgrade::ENTRY && row["original"] != absent() {
             return Err("A newly registered launcher must have been absent originally".into());
         }
-        if row["after"] == absent()
-            && scope != crate::appearance_upgrade::SCOPE
-            && !(j.get("legacy").is_some() && matches!(key.as_str(), OLD_RC | OLD_SNAP))
-        {
+        if row["after"] == absent() && scope != crate::appearance_upgrade::SCOPE {
             return Err("Missing target launcher".into());
         }
     }
-    Ok(())
+    Ok((disk, j))
 }
-pub(crate) fn check(
-    home: &Path,
-    files: &Value,
-    from: &str,
-    to: &str,
-    workspace: bool,
-) -> Result<()> {
-    check_files(home, files, from, to, workspace, false)
+pub(crate) fn check(home: &Path, files: &Value) -> Result<()> {
+    check_files(home, files, false)
 }
-fn release_ok(home: &Path, files: &Value, workspace: bool) -> Result<()> {
-    check_files(home, files, "after", "after", workspace, true)
+fn release_ok(home: &Path, files: &Value) -> Result<()> {
+    check_files(home, files, true)
 }
-fn check_files(
-    home: &Path,
-    files: &Value,
-    from: &str,
-    to: &str,
-    workspace: bool,
-    releasing: bool,
-) -> Result<()> {
+fn check_files(home: &Path, files: &Value, releasing: bool) -> Result<()> {
     for (k, r) in files.as_object().ok_or("Missing launcher inventory")? {
         let current = read(&path(home, k)?)?;
-        if let Err(error) = transition(k, &current, &r[from], &r[to], workspace, r) {
+        if let Err(error) = transition(k, &current, &r["after"], &r["after"], r) {
             // xfconfd flushes later. Undo is safe if the disk already holds
             // either receipt endpoint and the owning daemon confirms our values.
             if !releasing
                 || k != crate::xfconf::FILE
                 || current["mode"] != r["after"]["mode"]
-                || transition(k, &current, &r["after"], &r["original"], workspace, r).is_err()
-                || !crate::deferred::live_values_applied(home, workspace)?
+                || transition(k, &current, &r["after"], &r["original"], r).is_err()
+                || !crate::deferred::live_values_applied(home)?
             {
                 return Err(error);
             }
@@ -166,32 +129,21 @@ fn check_files(
     Ok(())
 }
 pub(crate) fn finish(home: &Path, file: &Path, j: &mut Value) -> Result<()> {
-    let phase = j["phase"].as_str().ok_or("Missing launcher phase")?;
-    let workspace = j["legacy_single_desktop"] == true;
-    let downgrade = phase == "restoring-rc2";
-    let undo = phase == "undoing";
-    let old = if downgrade { legacy(j)? } else { Value::Null };
+    let undo = j["phase"] == "undoing";
     let mut endpoints = BTreeMap::new();
     for (k, r) in j["files"].as_object().unwrap() {
-        let before = if undo || downgrade {
-            &r["after"]
+        let (before, target) = if undo {
+            (&r["after"], &r["original"])
         } else {
-            &r["previous"]
-        };
-        let target = if downgrade {
-            old["files"].get(k).map_or(&r["original"], |s| &s["after"])
-        } else if undo {
-            &r["original"]
-        } else {
-            &r["after"]
+            (&r["previous"], &r["after"])
         };
         let f = path(home, k)?;
-        transition(k, &read(&f)?, before, target, workspace, r)?;
+        transition(k, &read(&f)?, before, target, r)?;
         endpoints.insert(k.clone(), (f, before.clone(), target.clone()));
     }
-    if undo || downgrade {
+    if undo {
         if let Some((_, before, target)) = endpoints.get(crate::xfconf::FILE) {
-            crate::deferred::schedule(home, before, target, workspace)?;
+            crate::deferred::schedule(home, before, target)?;
         }
     }
     // Publish the executable before selecting it and clear the selection
@@ -215,14 +167,9 @@ pub(crate) fn finish(home: &Path, file: &Path, j: &mut Value) -> Result<()> {
             None
         };
         let current = read(f)?;
-        let dest = transition(k, &current, before, target, workspace, &j["files"][k])?;
+        let dest = transition(k, &current, before, target, &j["files"][k])?;
         if dest != current {
-            if matches!(
-                k.as_str(),
-                UPDATE_COMMAND | REMOVE_COMMAND | crate::appearance_upgrade::ENTRY
-            ) && current == absent()
-                && dest != absent()
-            {
+            if k == crate::appearance_upgrade::ENTRY && current == absent() && dest != absent() {
                 create_new(f, &dest)?;
             } else {
                 write(f, &dest)?;
@@ -230,10 +177,7 @@ pub(crate) fn finish(home: &Path, file: &Path, j: &mut Value) -> Result<()> {
         }
     }
     for (k, (f, _, target)) in &endpoints {
-        transition(k, &read(f)?, target, target, workspace, &j["files"][k])?;
-    }
-    if downgrade {
-        return write(file, &j["legacy"]);
+        transition(k, &read(f)?, target, target, &j["files"][k])?;
     }
     if undo {
         return write(file, &absent());
@@ -245,17 +189,9 @@ pub(crate) fn finish(home: &Path, file: &Path, j: &mut Value) -> Result<()> {
     }
     Ok(())
 }
-fn switch_files(
-    home: &Path,
-    bin: &Path,
-    scope: &str,
-    op: &str,
-    claim_workspace: bool,
-) -> Result<()> {
-    if !matches!(scope, "desktop" | "display-restore")
-        || !bin.join("../.doroshell-folder-defaults-v1").try_exists()?
-    {
-        return switch_launcher_files(home, bin, scope, op, claim_workspace);
+fn switch_files(home: &Path, bin: &Path, scope: &str, op: &str) -> Result<()> {
+    if scope != "desktop" || !bin.join("../.doroshell-folder-defaults-v1").try_exists()? {
+        return switch_launcher_files(home, bin, scope, op);
     }
     let folder = |mode: &str| -> Result<()> {
         let status = Command::new(bin.join("doroshell-modules"))
@@ -269,21 +205,19 @@ fn switch_files(
         Ok(())
     };
     let (_, journal) = load(&receipt(home, scope)?, scope)?;
-    let releasing = matches!(op, "undo" | "restore-rc2")
-        || op == "recover"
-            && matches!(journal["phase"].as_str(), Some("undoing" | "restoring-rc2"));
+    let releasing = op == "undo" || op == "recover" && journal["phase"] == "undoing";
     let owned = path(home, &format!("{STATE}/modules/file-manager.json"))?.try_exists()?;
     if op == "apply" && !owned {
         folder("--plan")?;
     }
     if !journal.is_null() && owned && releasing {
         if journal["phase"] == "installed" {
-            release_ok(home, &journal["files"], false)?;
+            release_ok(home, &journal["files"])?;
         }
         folder("--recover")?;
         folder("--undo")?;
     }
-    switch_launcher_files(home, bin, scope, op, claim_workspace)?;
+    switch_launcher_files(home, bin, scope, op)?;
     match op {
         "plan" => folder("--plan"),
         "apply" | "recover" if !releasing && receipt(home, scope)?.try_exists()? => {
@@ -295,102 +229,33 @@ fn switch_files(
         _ => Ok(()),
     }
 }
-pub(crate) fn switch_launcher_files(
-    home: &Path,
-    bin: &Path,
-    scope: &str,
-    op: &str,
-    claim_workspace: bool,
-) -> Result<()> {
+pub(crate) fn switch_launcher_files(home: &Path, bin: &Path, scope: &str, op: &str) -> Result<()> {
     let items = entries(scope)?;
-    if matches!(op, "apply" | "plan")
-        && ((scope == "desktop" && receipt(home, "display-restore")?.try_exists()?)
-            || (scope == "display-restore"
-                && load(&receipt(home, "desktop")?, "desktop")?.1["files"]
-                    .get(DISPLAY_LOGIN)
-                    .is_some()))
-    {
-        return Err(
-            "The display login entry already belongs to the other desktop installation".into(),
-        );
-    }
     let file = receipt(home, scope)?;
-    let (raw, mut j) = load(&file, scope)?;
-    let previous_workspace = j["legacy_single_desktop"] == true;
-    let workspace = previous_workspace || claim_workspace;
-    let extending = claim_workspace && !previous_workspace && !j.is_null();
-    if claim_workspace && path(home, &format!("{STATE}/modules/single-desktop.json"))?.is_file() {
-        return Err("Workspace count already has a native owner".into());
-    }
-    if extending {
-        let disk = read_limit(&receipt(home, "migration")?, 64 * 1024 * 1024)?;
-        if disk == absent() || serde_json::from_slice::<Value>(&bytes(&disk)?)?["wm"] != true {
-            return Err("An independent window manager scope already exists".into());
-        }
-    }
+    let (_, mut j) = load(&file, scope)?;
     if !j.is_null() && j["phase"] != "installed" {
-        if op != "recover" && op != "restore-rc2" {
+        if op != "recover" {
             return Err("Native launcher transaction interrupted. Run --recover.".into());
         }
-        finish(home, &file, &mut j)?;
-        if op == "recover" {
-            return Ok(());
-        }
-        return switch_launcher_files(home, bin, scope, op, claim_workspace);
+        return finish(home, &file, &mut j);
     }
     if op == "recover" {
-        return Ok(());
-    }
-    if op == "restore-rc2" {
-        if j.is_null() || is_legacy(&j, scope)? {
-            return Ok(());
-        }
-        if scope == "desktop" && j.get("legacy").is_none() {
-            // A desktop acquired after the predecessor was selected still
-            // needs a one-file receipt for its original refresh and removal.
-            let old =
-                json!({"version":1,"phase":"installed","files":{DESKTOP:j["files"][DESKTOP]}});
-            j["legacy"] = present(&serde_json::to_vec(&old)?, 0o600);
-        }
-        if j.get("legacy").is_some() {
-            release_ok(home, &j["files"], workspace)?;
-            j["phase"] = json!("restoring-rc2");
-            save(&file, &j)?;
-            return finish(home, &file, &mut j);
-        }
-        if matches!(scope, "snap" | "session") {
-            release_ok(home, &j["files"], workspace)?;
-            crate::reapply::prepare(home, scope, &raw)?;
-            return switch_launcher_files(home, bin, scope, "undo", false);
-        }
-        // A freshly acquired Rust scope owns no legacy bindings to resurrect.
-        // Standalone migrated installs own only their wm scope.
-        if scope == "wm" {
-            let disk = read_limit(&receipt(home, "migration")?, 64 * 1024 * 1024)?;
-            if disk != absent() {
-                let migration: Value = serde_json::from_slice(&bytes(&disk)?)?;
-                if migration["wm"] == true {
-                    return switch_launcher_files(home, bin, scope, "undo", false);
-                }
-            }
-        }
         return Ok(());
     }
     if op == "undo" {
         if j.is_null() {
             return Ok(());
         }
-        release_ok(home, &j["files"], workspace)?;
+        release_ok(home, &j["files"])?;
         j["phase"] = json!("undoing");
         save(&file, &j)?;
         return finish(home, &file, &mut j);
     }
     if !j.is_null() {
-        check(home, &j["files"], "after", "after", previous_workspace)?;
+        check(home, &j["files"])?;
     }
-    let converting = !j.is_null() && is_legacy(&j, scope)?;
-    if matches!(scope, "wm" | "session" | "snap") && (j.is_null() || converting) {
-        for other in ["wm", "session", "snap"] {
+    if matches!(scope, "session" | "snap") && j.is_null() {
+        for other in ["session", "snap"] {
             if other != scope && !load(&receipt(home, other)?, other)?.1.is_null() {
                 return Err(
                     format!("Window manager settings are already managed by {other}").into(),
@@ -399,27 +264,16 @@ pub(crate) fn switch_launcher_files(
         }
     }
     let mut rows = j["files"].as_object().cloned().unwrap_or_default();
-    let mut changed = converting || extending;
-    if converting && scope != "desktop" {
-        for k in [OLD_RC, OLD_SNAP] {
-            let r = &mut rows[k];
-            r["previous"] = r["after"].clone();
-            r["after"] = r["original"].clone();
-        }
-    }
+    let mut changed = false;
     for entry in items {
         let k = entry.key();
         let current = read(&path(home, &k)?)?;
-        let acquiring = extending && k == crate::xfconf::FILE;
         let original = if j.is_null() && k == crate::xfconf::FILE {
             crate::deferred::baseline(home, &current)?
-        } else if acquiring {
-            let old = &rows[&k];
-            transition(&k, &current, &old["after"], &old["original"], false, old)?
         } else {
             rows.get(&k).map_or(&current, |r| &r["original"]).clone()
         };
-        let target = desired(entry, home, bin, &original, workspace)?;
+        let target = desired(entry, home, bin, &original)?;
         if !rows.contains_key(&k)
             && current != absent()
             && current != target
@@ -428,15 +282,13 @@ pub(crate) fn switch_launcher_files(
             return Err(format!("Existing launcher is owned outside native setup: {k}").into());
         }
         // Preserve edits to other XFConf and LXQt session keys when re-applying.
-        let previous = if acquiring {
-            desired(entry, home, bin, &original, false)?
-        } else if matches!(entry.name, SESSION | crate::xfconf::FILE | KEYS) {
+        let previous = if matches!(entry.name, SESSION | crate::xfconf::FILE | KEYS) {
             rows.get(&k).map_or(&current, |r| &r["after"]).clone()
         } else {
             current.clone()
         };
         let row = json!({"original":original,"previous":previous,"after":target});
-        let dest = transition(&k, &current, &previous, &target, workspace, &row)?;
+        let dest = transition(&k, &current, &previous, &target, &row)?;
         changed |= current != dest;
         println!("{} {k}", if current == dest { "Keep" } else { "Register" });
         rows.insert(k, row);
@@ -445,49 +297,11 @@ pub(crate) fn switch_launcher_files(
         return Ok(());
     }
     let mut next = json!({"version":1,"phase":"applying","files":rows});
-    if workspace {
-        next["legacy_single_desktop"] = json!(true);
-    }
-    if converting {
-        next["legacy"] = raw;
-    } else if let Some(old) = j.get("legacy") {
-        next["legacy"] = old.clone();
-    }
     save(&file, &next)?;
     finish(home, &file, &mut next)
 }
-/// Keep Rust additions outside the RC2 migration journal, which older helpers validate strictly.
-pub fn migration_registration(home: &Path, bin: &Path, scope: &str, op: &str) -> Result<()> {
-    if !matches!(
-        scope,
-        "display-restore" | "migration-update" | "migration-remove"
-    ) {
-        return Err("Unknown migration registration".into());
-    }
-    home_ok(home)?;
-    let _lock = if matches!(op, "plan" | "check-undo") {
-        None
-    } else {
-        Some(QtLock::acquire(&path(
-            home,
-            &format!("{STATE}/setup.lock"),
-        )?)?)
-    };
-    if op == "check-undo" {
-        let (_, j) = load(&receipt(home, scope)?, scope)?;
-        if !j.is_null() {
-            check(home, &j["files"], "after", "after", false)?;
-        }
-        return Ok(());
-    }
-    if !matches!(op, "plan" | "apply" | "undo" | "recover") {
-        return Err("Unknown migration registration operation".into());
-    }
-    switch_files(home, bin, scope, op, false)
-}
-
-fn switch(home: &Path, bin: &Path, scope: &str, op: &str, claim_workspace: bool) -> Result<()> {
-    if matches!(scope, "snap" | "session" | "wm")
+fn switch(home: &Path, bin: &Path, scope: &str, op: &str) -> Result<()> {
+    if matches!(scope, "snap" | "session")
         && (op == "apply"
             || (op == "recover" && {
                 let (_, j) = load(&receipt(home, scope)?, scope)?;
@@ -510,63 +324,17 @@ fn switch(home: &Path, bin: &Path, scope: &str, op: &str, claim_workspace: bool)
             }
         }
     }
-    // RC2's updater may call this new helper through the previous generation's
-    // transaction. Preserve the optional module that layers a workspace setting
-    // over our session receipt even when that updater does not know about XFConf.
-    if !matches!(scope, "session" | "snap" | "wm")
-        || !matches!(op, "apply" | "recover" | "restore-rc2")
-        || !path(home, &format!("{STATE}/modules/single-desktop.json"))?.is_file()
-        || std::fs::read(bin.join("../.doroshell-rust-modules-v1"))
-            .ok()
-            .as_deref()
-            != Some(b"1\n")
-    {
-        return switch_files(home, bin, scope, op, claim_workspace);
-    }
-    let (_, j) = load(&receipt(home, scope)?, scope)?;
-    // Only switch the module backend alongside an acquired WM scope.
-    if j.is_null() && (op != "apply" || scope != "wm")
-        || is_legacy_or_empty(&j, scope)? && op == "recover"
-    {
-        return switch_files(home, bin, scope, op, claim_workspace);
-    }
-    let dest = if op == "restore-rc2" || j["phase"] == "restoring-rc2" {
-        "openbox"
-    } else {
-        "xfwm4"
-    };
-    let action = |verb: &str| -> Result<()> {
-        let status = Command::new(bin.join("doroshell-modules"))
-            .args(["single-desktop", verb, dest, "--home"])
-            .arg(home)
-            .status()?;
-        if !status.success() {
-            return Err(format!("Could not {verb} the single-desktop {dest} settings").into());
-        }
-        Ok(())
-    };
-    action("--prepare-session")?;
-    switch_files(home, bin, scope, op, claim_workspace)?;
-    action("--finish-session")
-}
-fn is_legacy_or_empty(j: &Value, scope: &str) -> Result<bool> {
-    if j.is_null() {
-        Ok(true)
-    } else {
-        is_legacy(j, scope)
-    }
+    switch_files(home, bin, scope, op)
 }
 fn wm_login(home: &Path) -> Result<()> {
     // An xfconfd which predates installation may have flushed an older channel
     // at logout. Publish the two selected values to the new session's daemon.
     // Staging and undo preserve settings in the currently running session.
     let mut managed = false;
-    let mut workspace = false;
-    for s in ["snap", "session", "wm"] {
+    for s in ["snap", "session"] {
         let (_, j) = load(&receipt(home, s)?, s)?;
         if j["phase"] == "installed" && j["files"].get(WM_LOGIN).is_some() {
             managed = true;
-            workspace = j["legacy_single_desktop"] == true;
             break;
         }
     }
@@ -576,7 +344,7 @@ fn wm_login(home: &Path) -> Result<()> {
     if !crate::session_bus::peer_uses_home(home, "org.freedesktop.DBus")? {
         return Err("The window manager settings require this home's LXQt session bus".into());
     }
-    for (i, &(key, ty, target)) in wm_props(workspace).iter().enumerate() {
+    for (i, &(key, ty, target)) in wm_props(false).iter().enumerate() {
         let out = Command::new("xfconf-query")
             .args(["-c", "xfwm4", "-p", key])
             .output()?;
@@ -606,32 +374,15 @@ pub fn run() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if args == ["--help"] || args == ["-h"] {
-        println!("doroshell-setup [--home PATH] [--session|--desktop|--input|--scope NAME] [--plan|--apply|--recover|--undo]\n  --packages  list prerequisites\n  --restore-rc2-session  restore the previous release's session registrations");
+        println!("doroshell-setup [--home PATH] [--session|--desktop|--input|--scope NAME] [--plan|--apply|--recover|--undo]\n  --packages  list prerequisites");
         return ExitCode::SUCCESS;
     }
     let mut home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let mut scope = None;
     let mut op = None;
-    let mut claim_workspace = false;
-    let mut target_bin = None;
-    let mut target_runtime = None;
     let mut iter = args.iter();
     while let Some(a) = iter.next() {
         match a.as_str() {
-            "--target-runtime" if target_runtime.is_none() => {
-                let Some(p) = iter.next() else {
-                    return ExitCode::from(2);
-                };
-                target_runtime = Some(PathBuf::from(p));
-            }
-            "--target-bin" if target_bin.is_none() => {
-                if let Some(p) = iter.next() {
-                    target_bin = Some(PathBuf::from(p));
-                } else {
-                    return ExitCode::from(2);
-                }
-            }
-            "--legacy-single-desktop" if !claim_workspace => claim_workspace = true,
             "--home" => {
                 if let Some(h) = iter.next() {
                     home = PathBuf::from(h)
@@ -650,7 +401,6 @@ pub fn run() -> ExitCode {
                             | "snap"
                             | "start-key"
                             | "print-key"
-                            | "wm"
                     ) {
                         return ExitCode::from(2);
                     }
@@ -664,13 +414,6 @@ pub fn run() -> ExitCode {
             | "--apply"
             | "--undo"
             | "--recover"
-            | "--restore-rc2-session"
-            | "--restore-rc2-display"
-            | "--cancel-rc2-session"
-            | "--finish-rc2-session"
-            | "--prepare-rc2-theme"
-            | "--finish-rc2-theme"
-            | "--cancel-rc2-theme"
             | "--wm-login"
             | "--appearance-login"
             | "--release-appearance"
@@ -683,21 +426,6 @@ pub fn run() -> ExitCode {
         }
     }
     let op = op.unwrap_or("plan");
-    let theme = matches!(
-        op,
-        "prepare-rc2-theme" | "finish-rc2-theme" | "cancel-rc2-theme"
-    );
-    if target_runtime.is_some() != theme || theme && scope.is_some() {
-        return ExitCode::from(2);
-    }
-    if target_bin.is_some() != (op == "finish-rc2-session")
-        || op == "finish-rc2-session" && scope.is_some()
-    {
-        return ExitCode::from(2);
-    }
-    if claim_workspace && (scope != Some("wm") || !matches!(op, "apply" | "plan")) {
-        return ExitCode::from(2);
-    }
     let run = || -> Result<()> {
         home_ok(&home)?;
         let exe = env::current_exe()?;
@@ -720,22 +448,11 @@ pub fn run() -> ExitCode {
                 },
             );
         }
-        if let Some(target) = target_runtime {
-            let rust = bin.parent().ok_or("Missing runtime directory")?;
-            return match op {
-                "prepare-rc2-theme" => crate::theme_handoff::prepare(&home, rust, &target),
-                "cancel-rc2-theme" => crate::theme_handoff::cancel(&home, rust, &target),
-                _ => crate::theme_handoff::finish(&home, rust, &target),
-            };
-        }
         if op == "wm-login" {
             if scope.is_some() || Some(home.as_os_str()) != env::var_os("HOME").as_deref() {
                 return Err("Window manager login requires the current home".into());
             }
             return wm_login(&home);
-        }
-        if let Some(target) = &target_bin {
-            return crate::reapply::finish(&home, target);
         }
         let _lock = if op != "plan" {
             Some(QtLock::acquire(&path(
@@ -745,42 +462,13 @@ pub fn run() -> ExitCode {
         } else {
             None
         };
-        if op == "cancel-rc2-session" {
-            if scope.is_some() {
-                return Err("Unexpected scope on downgrade".into());
-            }
-            return crate::reapply::cancel(&home);
-        }
         if op == "wm-restore-login" {
             if scope.is_some() || Some(home.as_os_str()) != env::var_os("HOME").as_deref() {
                 return Err("Window manager login requires the current home".into());
             }
             return crate::deferred::login(&home);
         }
-        if op == "restore-rc2-display" {
-            if scope.is_some() {
-                return Err("Unexpected scope on display downgrade".into());
-            }
-            switch(&home, bin, "desktop", "restore-rc2", false)?;
-            switch(&home, bin, "display-restore", "recover", false)?;
-            return switch(&home, bin, "display-restore", "undo", false);
-        }
-        if op == "restore-rc2-session" {
-            if scope.is_some() {
-                return Err("Unexpected scope on downgrade".into());
-            }
-            for s in ["wm", "snap", "session"] {
-                switch(&home, bin, s, "restore-rc2", false)?;
-            }
-            return Ok(());
-        }
-        switch(
-            &home,
-            bin,
-            scope.unwrap_or("launchers"),
-            op,
-            claim_workspace,
-        )
+        switch(&home, bin, scope.unwrap_or("launchers"), op)
     };
     match run() {
         Ok(()) => ExitCode::SUCCESS,

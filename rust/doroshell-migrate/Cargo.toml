@@ -3,18 +3,3 @@ name = "doroshell-migrate"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-
-[dependencies]
-doroshell-setup = { path = "../doroshell-setup" }
-doroshell-route = { path = "../doroshell-route" }
-serde_json = "1"
-roxmltree = "0.21"
-sha2 = "0.10"
-
-[dev-dependencies]
-tempfile = "3"
-
-[[test]]
-name = "workspace-session"
-path = "tests/workspace_session.rs"
-harness = false

@@ -53,7 +53,7 @@ void exercise(const QString &helper, const QString &binary)
         return result;
     };
     doro_test::Child wm;
-    wm.start("openbox", {"--sm-disable", "--config-file", "/etc/xdg/openbox/rc.xml"});
+    wm.start("xfwm4", {"--compositor=off", "--sm-client-disable"});
     auto wait = [&](auto check, const char *error) {
         QElapsedTimer t;
         t.start();
@@ -63,7 +63,7 @@ void exercise(const QString &helper, const QString &binary)
         }
     };
     const auto wmCheck = atom("_NET_SUPPORTING_WM_CHECK");
-    wait([&] { return !values(root, wmCheck).isEmpty(); }, "Private Openbox did not start");
+    wait([&] { return !values(root, wmCheck).isEmpty(); }, "Private Xfwm4 did not start");
     auto checkLaunch = [&](const QString &expected, bool custom) {
         doro_test::Child panel;
         panel.start(helper, {"--launch"});

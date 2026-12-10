@@ -138,19 +138,6 @@ pub fn write(name: &Path, state: &Value) -> Result<()> {
     }
     atomic(name, &bytes(state)?, state["mode"].as_u64().unwrap() as u32)
 }
-pub fn native_route(file: &Path, args: &[String]) -> Result<Vec<u8>> {
-    if fs::metadata(file)?.len() > 512 * 1024 {
-        return Err("Native route loader exceeds 512 KiB".into());
-    }
-    let mut data = fs::read(file)?;
-    let payload = serde_json::to_vec(args)?;
-    if !data.starts_with(b"\x7fELF") || data.len() > 512 * 1024 || payload.len() > 65536 {
-        return Err("Invalid native route payload".into());
-    }
-    data.extend(&payload);
-    data.extend(format!("{:08x}", payload.len()).bytes());
-    Ok(data)
-}
 pub fn desktop_quote(token: &str) -> Result<String> {
     if token.bytes().any(|c| c < 32 || c == 127) {
         return Err("Unsupported control character in desktop path".into());
@@ -183,7 +170,7 @@ pub fn desktop_program(exe: &str) -> Result<String> {
     })
 }
 
-/// Retained flock files match the panel/modules/migration lock protocol.
+/// Retained flock files match the panel and modules lock protocol.
 pub struct Lock(File);
 impl Lock {
     pub fn acquire(name: &Path) -> Result<Self> {

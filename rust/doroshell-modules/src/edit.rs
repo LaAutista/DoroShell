@@ -10,7 +10,6 @@ pub enum Key {
     Json(&'static str),
     File,
     Workspace,
-    Openbox(&'static str),
 }
 pub struct Edit {
     pub file: &'static str,
@@ -107,83 +106,6 @@ fn glass(d: Option<&[u8]>) -> Result<Value> {
     Ok(j)
 }
 
-struct OpenboxKey {
-    contents: Option<Range<usize>>,
-    element: Option<Range<usize>>,
-    insertion: usize,
-    prefix: String,
-}
-impl OpenboxKey {
-    fn parse(xml: &str, key: &str) -> Result<Self> {
-        let d = roxmltree::Document::parse(xml)?;
-        let root = d.root_element();
-        if root.tag_name().name() != "openbox_config" {
-            return Err("Expected an Openbox configuration".into());
-        }
-        let mut containers = root
-            .children()
-            .filter(|n| n.is_element() && n.tag_name().name() == "desktops");
-        let c = containers.next().ok_or("Missing Openbox desktops")?;
-        if containers.next().is_some() {
-            return Err("Duplicate Openbox desktops".into());
-        }
-        for a in root
-            .descendants()
-            .filter(|n| n.is_element() && n.tag_name().name() == "application")
-        {
-            if a.children()
-                .filter(|n| n.is_element() && n.tag_name().name() == "desktop")
-                .any(|n| {
-                    n.text()
-                        .unwrap_or("")
-                        .trim()
-                        .parse::<i32>()
-                        .is_ok_and(|i| i > 1)
-                })
-            {
-                return Err("Openbox application pinned to another desktop".into());
-            }
-        }
-        let mut children = c
-            .children()
-            .filter(|n| n.is_element() && n.tag_name().name() == key);
-        let child = children.next();
-        if children.next().is_some() || key == "number" && child.is_none() {
-            return Err("Ambiguous Openbox desktop setting".into());
-        }
-        let contents = if let Some(n) = child {
-            let r = n.range();
-            let raw = &xml[r.clone()];
-            let inside = raw.find('>').ok_or("Invalid Openbox desktop setting")? + 1;
-            let end = raw.rfind("</").ok_or("Empty Openbox desktop setting")?;
-            if end < inside
-                || raw[inside..end].trim().is_empty()
-                || !raw[inside..end].trim().bytes().all(|b| b.is_ascii_digit())
-            {
-                return Err("Expected numeric Openbox desktop setting".into());
-            }
-            Some(r.start + inside..r.start + end)
-        } else {
-            None
-        };
-        let range = c.range();
-        let raw = &xml[range.clone()];
-        let tag = raw[1..]
-            .split(|c: char| c.is_whitespace() || matches!(c, '/' | '>'))
-            .next()
-            .unwrap_or("");
-        let prefix = tag
-            .rsplit_once(':')
-            .map(|(p, _)| format!("{p}:"))
-            .unwrap_or_default();
-        Ok(Self {
-            contents,
-            element: child.map(|n| n.range()),
-            insertion: range.start + raw.rfind("</").ok_or("Empty Openbox desktops")?,
-            prefix,
-        })
-    }
-}
 impl Edit {
     pub fn get(&self, data: Option<&[u8]>) -> Result<Value> {
         Ok(match &self.key {
@@ -212,10 +134,6 @@ impl Edit {
                     return Err("Unsupported Xfwm4 workspace count".into());
                 }
                 json!(value)
-            }
-            Key::Openbox(key) => {
-                let s = text(data)?;
-                json!(OpenboxKey::parse(s, key)?.contents.map(|r| s[r].trim()))
             }
         })
     }
@@ -255,20 +173,6 @@ impl Edit {
                     )
                 };
                 xfconf::with_property(s, "/general/workspace_count", ty, v)?.into_bytes()
-            }
-            Key::Openbox(key) => {
-                let f = OpenboxKey::parse(s, key)?;
-                let mut out = s.to_owned();
-                match (f.contents, val.as_str()) {
-                    (Some(r), Some(v)) => out.replace_range(r, v),
-                    (Some(_), None) => out.replace_range(f.element.unwrap(), ""),
-                    (None, Some(v)) => {
-                        let name = format!("{}{key}", f.prefix);
-                        out.insert_str(f.insertion, &format!("<{name}>{v}</{name}>"));
-                    }
-                    (None, None) => (),
-                }
-                out.into_bytes()
             }
         };
         Ok(Some(bytes))
