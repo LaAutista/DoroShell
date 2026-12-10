@@ -66,6 +66,7 @@
     "panel/patches/0017-qt-6.12-quicklaunch.patch",
     "panel/patches/0018-group-popup-close-button.patch",
     "panel/patches/0019-mount-folder-url.patch",
+    "panel/patches/0020-plugin-identity.patch",
     "release.json",
     "rust/Cargo.lock",
     "rust/Cargo.toml",
@@ -238,8 +239,8 @@
     "wallpaper/dorowallpaper.h",
     "wallpaper/dorowallpapercontrols.h"
   ],
-  "file_count": 237,
-  "source_payload_count": 235,
+  "file_count": 238,
+  "source_payload_count": 236,
   "checks": [
     "Tracked regular UTF-8 source and explicitly hash-catalogued artwork; no executable binaries or symlinks",
     "Payload hashes and complete file inventory checked",

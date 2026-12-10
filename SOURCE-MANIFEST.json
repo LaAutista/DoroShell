@@ -4,8 +4,8 @@
   "source_payloads": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "03894c9b7fde97e467fed2d712f0b92eeb58e2c26cdaea7687315965d0c14380",
-      "size": 23008,
+      "sha256": "50a9595a38280dc7cca36a19aa1de729068735dc72b0b962336c00e8e04e195e",
+      "size": 23585,
       "mode": "0o644"
     },
     {
@@ -40,8 +40,8 @@
     },
     {
       "path": "SOURCE-SCAN.json",
-      "sha256": "0da47b5424c9b8e858600c1b6a8177dc0a0783e98d932cea2df28dd5623c9372",
-      "size": 10365,
+      "sha256": "e4f8dfc68e6cf1521d47cc6d5ea206a98188eb9486ba5712ab8b3eefff4c7af8",
+      "size": 10413,
       "mode": "0o644"
     },
     {
@@ -226,7 +226,7 @@
     },
     {
       "path": "native/upstream/CMakeLists.txt",
-      "sha256": "d74358a2e3d3b99ab4b8113d5311abd96b612e7860bbbdfb1d33bf7d506c3011",
+      "sha256": "ea2699c65340c82ca5ccb02cea54086343eff34dbb2e363ae9546a094838b1d0",
       "size": 6886,
       "mode": "0o644"
     },
@@ -384,6 +384,12 @@
       "path": "panel/patches/0019-mount-folder-url.patch",
       "sha256": "3c9ae3eb4d780dfde34419e3af89380bc042b7bc20c49381be8ef5b5879cd58e",
       "size": 643,
+      "mode": "0o644"
+    },
+    {
+      "path": "panel/patches/0020-plugin-identity.patch",
+      "sha256": "1bb87a896dfb7dd0408cd70da8fd593e7356680f5866d19cf6da7e7268185945",
+      "size": 480,
       "mode": "0o644"
     },
     {
@@ -1234,8 +1240,8 @@
     },
     {
       "path": "rust/doroshell-start/src/main.rs",
-      "sha256": "4c2227672ceb10dc2ba8913153cabe3875766d0b3285ba7094ec8af950889dc2",
-      "size": 69023,
+      "sha256": "8b9a8f7ce5d036535f196b39a75a6dda4f9f4c93b38a97cd12a255880942a3d5",
+      "size": 72231,
       "mode": "0o644"
     },
     {
@@ -1264,8 +1270,8 @@
     },
     {
       "path": "rust/doroshell-start/ui/start.slint",
-      "sha256": "c9cf08780484f872888ee3528207dbcc8854436515743e02ec5a833465736469",
-      "size": 37395,
+      "sha256": "62fa4a72aa8a5e52c8a90d96afb7205685900f27c874de11435185007863671d",
+      "size": 40408,
       "mode": "0o644"
     },
     {
@@ -1294,8 +1300,8 @@
     },
     {
       "path": "rust/doroshell-theme/src/palette.rs",
-      "sha256": "dad072d03ca1d6aa55e523ae1f3b4672b5c3320093e0253e15b1bc2526b5a073",
-      "size": 7009,
+      "sha256": "70a261c3a671b973aabb28accb290f4445bb0ccb1212ea5c5bb59013d5379b1e",
+      "size": 8735,
       "mode": "0o644"
     },
     {
@@ -1324,8 +1330,8 @@
     },
     {
       "path": "rust/doroshell-theme/templates/panel-theme-glass.qss",
-      "sha256": "99deaa14a45ae4d5d47d14fd3f7fc1aad39c61563d4758735bb6e673fe6d5c39",
-      "size": 1249,
+      "sha256": "e5273d54dea20eb2be7d5703e8ce027de0af9e1e3a5692486031326ab40a300c",
+      "size": 3094,
       "mode": "0o644"
     },
     {

@@ -35,6 +35,37 @@ export global Look {
     in property <color> menu-selected: #eaa6c8;
     in property <brush> portrait: @linear-gradient(135deg, #ffffff 0%, #ffe0f2 52%, #e7aaca 100%);
     in property <color> portrait-edge: #883c69;
+    // Aero glass, derived from the preset by apply_theme. Gloss and glow are drawn inside the
+    // window, so they need no compositor.
+    in property <color> frame-top: #9a4a74;
+    in property <color> frame-mid: #6a2c4a;
+    in property <color> frame-bottom: #4f2238;
+    in property <color> frame-glow: #f6c4dd80;
+    in property <color> list-bg: #fff5fbeb;
+    in property <color> row-top: #f7cfe270;
+    in property <color> row-bottom: #edafd259;
+    in property <color> row-edge: #f6c4dd99;
+    in property <color> link-ink: #fff5fb;
+    in property <color> field-top: #fffafd;
+    in property <color> field-bottom: #f6dde9;
+    in property <color> field-ink: #351329;
+    in property <color> power-top: #a8577f;
+    in property <color> power-bottom: #5a2640;
+    in property <color> portrait-top: #ffe6f2;
+    in property <color> portrait-mid: #c7578f;
+    in property <color> portrait-bottom: #5d2240;
+}
+
+// Upper-half shine of a glass surface.
+component Gloss inherits Rectangle {
+    in property <float> strength: 1;
+    x: 0;
+    y: 0;
+    width: 100%;
+    height: 50%;
+    border-top-left-radius: 4px;
+    border-top-right-radius: 4px;
+    background: @linear-gradient(180deg, #ffffff.with-alpha(0.30 * strength) 0%, #ffffff.with-alpha(0.05 * strength) 100%);
 }
 
 // Button of the dark right-hand column.
@@ -47,11 +78,14 @@ component SideButton inherits Rectangle {
     in property <TextHorizontalAlignment> align: left;
     callback clicked();
     out property <bool> has-hover: area.has-hover;
+    property <bool> lit: current || (area.has-hover && enabled);
     height: 30px;
-    border-radius: 5px;
+    border-radius: 4px;
     border-width: 1px;
-    border-color: current || (area.has-hover && enabled) ? Look.side-edge : boxed ? Look.power-edge : transparent;
-    background: current || (area.has-hover && enabled) ? Look.side-hover : boxed ? Look.power : transparent;
+    border-color: lit || boxed ? Look.row-edge : transparent;
+    background: lit ? @linear-gradient(180deg, Look.row-top 0%, Look.row-bottom 100%)
+        : boxed ? @linear-gradient(180deg, Look.power-top 0%, Look.power-bottom 100%) : transparent;
+    if lit || boxed: Gloss { strength: boxed && !lit ? 0.8 : 0.6; }
     accessible-role: button;
     accessible-label: text;
     accessible-enabled: enabled;
@@ -63,11 +97,13 @@ component SideButton inherits Rectangle {
         if icon.width > 0: Image {
             width: 16px;
             source: icon;
-            colorize: Look.side-ink;
+            colorize: Look.link-ink;
         }
         Text {
             text: root.text;
-            color: root.enabled ? Look.side-ink : #c8bdc4;
+            font-size: 14px;
+            font-weight: boxed ? 600 : 400;
+            color: root.enabled ? Look.link-ink : Look.link-ink.with-alpha(0.55);
             vertical-alignment: center;
             horizontal-alignment: root.align;
             overflow: elide;
@@ -87,17 +123,18 @@ component PanelButton inherits Rectangle {
     in property <bool> strong;
     callback clicked();
     height: 34px;
-    border-radius: strong ? 0px : 5px;
+    border-radius: 4px;
     border-width: current || area.has-hover ? 1px : 0px;
-    border-color: #914069;
-    background: current || area.has-hover ? #f3c6e0 : transparent;
+    border-color: Look.row-edge;
+    background: current || area.has-hover ? @linear-gradient(180deg, Look.row-top 0%, Look.row-bottom 100%) : transparent;
+    if current || area.has-hover: Gloss { strength: 0.6; }
     accessible-role: button;
     accessible-label: text;
     accessible-action-default => { self.clicked(); }
     if strong: Rectangle {
-        y: 0;
+        y: -3px;
         height: 1px;
-        background: #c48caa;
+        background: @linear-gradient(90deg, transparent 0%, Look.row-edge 50%, transparent 100%);
     }
     HorizontalLayout {
         padding-left: 10px;
@@ -240,8 +277,8 @@ export component Start inherits Window {
         if (rcurrent < links.length) {
             if (links[rcurrent].y < -places.content-y) {
                 places.content-y = -links[rcurrent].y;
-            } else if (links[rcurrent].y + 26px > places.height - places.content-y) {
-                places.content-y = places.height - links[rcurrent].y - 26px;
+            } else if (links[rcurrent].y + 30px > places.height - places.content-y) {
+                places.content-y = places.height - links[rcurrent].y - 30px;
             }
         }
     }
@@ -447,14 +484,30 @@ export component Start inherits Window {
         height: root.height - 60px;
         border-radius: 15px;
         border-width: 1px;
-        border-color: Look.frame-edge;
-        background: Look.themed ? @linear-gradient(135deg, Look.theme-window 0%, Look.theme-selection 48%, Look.theme-window 100%) : @linear-gradient(140deg, #f8b9df 0%, #993d71 12%, #e19dc5 28%, #86345e 46%, #b54e83 49%, #713452 68%, #b85187 86%, #f6b2d5 100%);
+        border-color: Look.frame-glow;
+        background: @linear-gradient(180deg, Look.frame-top 0%, Look.frame-mid 30%, Look.frame-bottom 100%);
         clip: true;
         if glass-on: Image {
             width: parent.width;
             height: parent.height;
             source: glass;
             image-fit: fill;
+        }
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height * 0.22;
+            border-top-left-radius: 14px;
+            border-top-right-radius: 14px;
+            background: @linear-gradient(180deg, #ffffff4c 0%, #ffffff0a 100%);
+        }
+        Rectangle {
+            x: 16px;
+            y: 1px;
+            width: parent.width - 32px;
+            height: 1px;
+            background: @linear-gradient(90deg, transparent 0%, #ffffffa0 50%, transparent 100%);
         }
     }
 
@@ -468,10 +521,10 @@ export component Start inherits Window {
             y: 72px;
             width: (root.width - 30px) * 0.6;
             height: root.height - 86px;
-            border-radius: 9px;
+            border-radius: 6px;
             border-width: 1px;
             border-color: Look.panel-edge;
-            background: glass-on ? glass-panel : Look.panel;
+            background: glass-on ? glass-panel : Look.list-bg;
             accessible-role: groupbox;
             accessible-label: pinned ? "Pinned applications" : "Applications";
             VerticalLayout {
@@ -488,8 +541,8 @@ export component Start inherits Window {
                     height: 34px;
                     border-radius: 6px;
                     border-width: 1px;
-                    border-color: zone == 3 && lcurrent == 0 ? Look.selection-edge : Look.field-edge;
-                    background: category-area.has-hover || (zone == 3 && lcurrent == 0) ? Look.hover : Look.field;
+                    border-color: zone == 3 && lcurrent == 0 ? Look.row-edge : Look.field-edge;
+                    background: category-area.has-hover || (zone == 3 && lcurrent == 0) ? @linear-gradient(180deg, Look.field-top 0%, Look.row-edge 100%) : @linear-gradient(180deg, Look.field-top 0%, Look.field-bottom 100%);
                     accessible-role: combobox;
                     accessible-label: "Category";
                     accessible-value: category;
@@ -497,14 +550,14 @@ export component Start inherits Window {
                         x: 10px;
                         width: parent.width - 34px;
                         text: category;
-                        color: Look.ink;
+                        color: Look.field-ink;
                         vertical-alignment: center;
                         horizontal-alignment: left;
                     }
                     Text {
                         x: parent.width - 22px;
                         text: "▾";
-                        color: Look.ink;
+                        color: Look.field-ink;
                         vertical-alignment: center;
                     }
                     category-area := TouchArea {
@@ -524,10 +577,12 @@ export component Start inherits Window {
                                 y: 2px;
                                 width: parent.width - 4px;
                                 height: parent.height - 4px;
+                                property <bool> lit: index == current || (area.has-hover && !dragging);
                                 border-radius: 4px;
-                                border-width: index == current ? 1px : 0px;
-                                border-color: Look.selection-edge;
-                                background: index == current ? Look.selection : area.has-hover && !dragging ? Look.hover : transparent;
+                                border-width: lit ? 1px : 0px;
+                                border-color: Look.row-edge;
+                                background: lit ? @linear-gradient(180deg, Look.row-top 0%, Look.row-bottom 100%) : transparent;
+                                if lit: Gloss { strength: 0.6; }
                             }
                             Image {
                                 x: 8px;
@@ -541,6 +596,7 @@ export component Start inherits Window {
                                 vertical-alignment: center;
                                 horizontal-alignment: left;
                                 text: app.name;
+                                font-size: 14px;
                                 color: Look.ink;
                                 overflow: elide;
                             }
@@ -606,23 +662,30 @@ export component Start inherits Window {
                     clicked => { programs(); }
                 }
                 Rectangle {
-                    height: 32px;
-                    border-radius: 6px;
+                    height: 34px;
+                    border-radius: 4px;
                     border-width: 1px;
-                    border-color: zone == 0 ? Look.selection-edge : Look.field-edge;
-                    background: Look.field;
+                    border-color: zone == 0 ? Look.row-edge : Look.field-edge;
+                    background: @linear-gradient(180deg, Look.field-top 0%, Look.field-bottom 100%);
+                    Rectangle {
+                        x: 1px;
+                        y: 1px;
+                        width: parent.width - 2px;
+                        height: 2px;
+                        background: @linear-gradient(180deg, #00000030 0%, transparent 100%);
+                    }
                     Image {
-                        x: 8px;
+                        x: parent.width - 26px;
                         width: 16px;
                         height: 16px;
                         source: find-icon;
-                        colorize: Look.ink;
+                        colorize: Look.field-ink;
                     }
                     input := TextInput {
-                        x: 30px;
-                        width: parent.width - 38px;
+                        x: 10px;
+                        width: parent.width - 40px;
                         vertical-alignment: center;
-                        color: Look.ink;
+                        color: Look.field-ink;
                         single-line: true;
                         accessible-label: "Search applications";
                         edited => {
@@ -633,10 +696,11 @@ export component Start inherits Window {
                         }
                     }
                     if input.text == "": Text {
-                        x: 30px;
+                        x: 10px;
                         vertical-alignment: center;
-                        text: "Search programs…";
-                        color: Look.muted;
+                        text: "Search programs and files";
+                        font-italic: true;
+                        color: Look.field-ink.with-alpha(0.6);
                     }
                 }
             }
@@ -648,7 +712,7 @@ export component Start inherits Window {
             width: root.width - self.x - 12px;
             height: root.height - 86px;
             border-radius: 7px;
-            background: glass-on ? glass-side : Look.side;
+            background: glass-on ? glass-side : transparent;
             VerticalLayout {
                 padding-left: 4px;
                 padding-top: 38px;
@@ -656,16 +720,16 @@ export component Start inherits Window {
                 padding-bottom: 2px;
                 spacing: 2px;
                 places := Flickable {
-                    content-height: links.length > 0 ? links[links.length - 1].y + 26px : 0px;
+                    content-height: links.length > 0 ? links[links.length - 1].y + 30px : 0px;
                     for link[index] in links: Rectangle {
                         y: link.y;
-                        height: link.kind == 1 ? 1px : 26px;
+                        height: link.kind == 1 ? 1px : 30px;
                         if link.kind == 1: Rectangle {
-                            background: #ffe1f450;
+                            background: @linear-gradient(90deg, transparent 0%, Look.frame-glow 50%, transparent 100%);
                         }
                         if link.kind != 1: HorizontalLayout {
                             SideButton {
-                                height: 26px;
+                                height: 30px;
                                 text: link.label;
                                 enabled: link.enabled;
                                 current: zone == 2 && rcurrent == index;
@@ -676,7 +740,7 @@ export component Start inherits Window {
                             }
                             if link.kind == 0: SideButton {
                                 width: 22px;
-                                height: 26px;
+                                height: 30px;
                                 text: "›";
                                 align: center;
                                 accessible-label: "Browse " + link.label;
@@ -734,8 +798,8 @@ export component Start inherits Window {
             height: 88px;
             border-radius: 11px;
             border-width: portrait-framed ? 0px : 1px;
-            border-color: Look.portrait-edge;
-            background: portrait-framed ? transparent : Look.portrait;
+            border-color: Look.frame-glow;
+            background: portrait-framed ? transparent : @linear-gradient(180deg, Look.portrait-top 0%, Look.portrait-mid 55%, Look.portrait-bottom 100%);
             accessible-role: button;
             accessible-label: "Choose Start portrait";
             accessible-action-default => { edit-portrait(); }

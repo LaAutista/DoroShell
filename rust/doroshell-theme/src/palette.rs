@@ -65,6 +65,7 @@ fn render(file: &str, mut p: Palette, glass: bool) -> String {
         let shaded = if glass { format!("#{alpha}{}", &p[key][1..]) } else { p[key].clone() };
         p.insert(name.into(), shaded);
     }
+    aero(&mut p, glass);
     let mut text = template(file).to_string();
     for (key, value) in &p {
         text = text.replace(&format!("@{key}@"), value);
@@ -75,6 +76,41 @@ fn render(file: &str, mut p: Palette, glass: bool) -> String {
         text += "    ";
     }
     text
+}
+
+fn mix(a: &str, b: &str, t: f32) -> String {
+    let (a, b) = (rgb(a), rgb(b));
+    let c = |i: usize| (f32::from(a[i]) * (1.0 - t) + f32::from(b[i]) * t).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", c(0), c(1), c(2))
+}
+
+/// Aero glass shades of a preset for the taskbar and the Start orb: a dark glossy bar shaded
+/// from the selection to the side colour, and a sphere lit from above. The `glass` variant
+/// lets the compositor show through the bar.
+fn aero(p: &mut Palette, glass: bool) {
+    let (white, black) = ("#ffffff", "#000000");
+    let (top, mid, bottom) = (mix(&p["selection"], &p["side"], 0.6), mix(&p["side"], &p["selection"], 0.1), mix(&p["side"], black, 0.4));
+    let glow = mix(&p["accent"], white, 0.5);
+    let orb = [mix(&glow, white, 0.4), mix(&p["accent"], &p["selection"], 0.5), mix(&p["selection"], &p["side"], 0.6), mix(&p["side"], black, 0.1)];
+    let alpha = if glass { "#d8" } else { "#" };
+    for (name, color) in [
+        ("bar_gloss", mix(&top, white, 0.18)),
+        ("bar_shine", mix(&mix(&top, &mid, 0.92), white, 0.03)),
+        ("bar_top", mix(&top, &mid, 0.94)),
+        ("bar_mid", mid),
+        ("bar_bottom", bottom),
+    ] {
+        p.insert(name.into(), format!("{alpha}{}", &color[1..]));
+    }
+    p.insert("bar_edge".into(), mix(&top, &glow, 0.55));
+    p.insert("bar_ink".into(), mix(white, &p["accent"], 0.04));
+    let [r, g, b] = rgb(&glow);
+    p.insert("glowRGB".into(), format!("{r},{g},{b}"));
+    for (state, tint, t) in [("orb", white, 0.0), ("orb_hover", white, 0.18), ("orb_down", black, 0.3)] {
+        for (i, color) in orb.iter().enumerate() {
+            p.insert(format!("{state}{i}"), mix(color, tint, t));
+        }
+    }
 }
 
 /// Every managed file and setting for a preset; `scale` sizes the Xfwm4 frame (1.0 = 100%).

@@ -1,0 +1,12 @@
+diff --git a/panel/plugin.cpp b/panel/plugin.cpp
+--- a/panel/plugin.cpp
++++ b/panel/plugin.cpp
+@@ -148,6 +148,8 @@
+     }
+ 
+     setObjectName(mPlugin->themeId() + QStringLiteral("Plugin"));
++    // DoroShell styles plugins of one type apart, such as the Start orb and the clipboard button.
++    setProperty("doroshellPlugin", settingsGroup);
+ 
+     // plugin handle for easy context menu
+     setProperty("NeedsHandle", mPlugin->flags().testFlag(ILXQtPanelPlugin::NeedsHandle));

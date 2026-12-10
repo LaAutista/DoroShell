@@ -1,11 +1,15 @@
-
-        LXQtPanel #BackgroundWidget { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 @surface@,stop:0.48 @shine@,stop:0.5 @surface@,stop:1 @surface@); border-top: 1px solid @edge@; }
-        QLabel#WorldClockContent, LXQtTaskButton, QuickLaunchButton, QToolButton#doroshellTrayArrow { color: @ink@; }
-        LXQtTaskButton:hover, QuickLaunchButton:hover, QToolButton#doroshellTrayArrow:hover { background: @selection@; border-color: @edge@; }
-        LXQtTaskButton[doroshellRunning="true"] { border-bottom: 2px solid @accent@; }
+        LXQtPanel #BackgroundWidget { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 @bar_gloss@,stop:0.46 @bar_shine@,stop:0.47 @bar_top@,stop:0.5 @bar_mid@,stop:1 @bar_bottom@); border-top: 1px solid @bar_edge@; }
+        QLabel#WorldClockContent, LXQtTaskButton, QuickLaunchButton, QToolButton#doroshellTrayArrow { color: @bar_ink@; }
+        LXQtTaskButton, QuickLaunchButton, QToolButton#doroshellTrayArrow { background: transparent; border: 1px solid transparent; border-radius: 5px; }
+        LXQtTaskButton[doroshellRunning="true"] { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(255,255,255,36),stop:0.5 rgba(255,255,255,18),stop:0.51 rgba(255,255,255,8),stop:1 rgba(255,255,255,8)); border: 1px solid rgba(@glowRGB@,76); }
+        LXQtTaskButton:hover, QuickLaunchButton:hover, QToolButton#doroshellTrayArrow:hover { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(@glowRGB@,72),stop:0.5 rgba(@glowRGB@,40),stop:0.51 rgba(@accentRGB@,30),stop:1 rgba(@accentRGB@,30)); border: 1px solid rgba(@glowRGB@,115); }
+        LXQtTaskButton:checked { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(@glowRGB@,107),stop:0.5 rgba(@glowRGB@,60),stop:0.51 rgba(@accentRGB@,46),stop:1 rgba(@accentRGB@,64)); border: 1px solid rgba(@glowRGB@,153); }
+        *[doroshellPlugin="doroshellStart"] QuickLaunchButton { min-width: 38px; max-width: 38px; min-height: 38px; max-height: 38px; margin: 0 4px; border-radius: 19px; border: 1px solid rgba(@glowRGB@,140); background: qradialgradient(cx:0.5,cy:0.3,radius:0.75,fx:0.5,fy:0.25,stop:0 @orb0@,stop:0.38 @orb1@,stop:0.72 @orb2@,stop:1 @orb3@); }
+        *[doroshellPlugin="doroshellStart"] QuickLaunchButton:hover { border-color: rgba(@glowRGB@,220); background: qradialgradient(cx:0.5,cy:0.3,radius:0.75,fx:0.5,fy:0.25,stop:0 @orb_hover0@,stop:0.38 @orb_hover1@,stop:0.72 @orb_hover2@,stop:1 @orb_hover3@); }
+        *[doroshellPlugin="doroshellStart"] QuickLaunchButton:pressed { background: qradialgradient(cx:0.5,cy:0.3,radius:0.75,fx:0.5,fy:0.25,stop:0 @orb_down0@,stop:0.38 @orb_down1@,stop:0.72 @orb_down2@,stop:1 @orb_down3@); }
         QFrame#doroshellTrayPopup { background: @tray@; color: #fff5fb; border-color: @side@; }
         QFrame#doroshellTrayPopup QToolButton { background: transparent; color: #fff5fb; border: 1px solid transparent; border-radius: 4px; }
         QFrame#doroshellTrayPopup QToolButton:hover, QFrame#doroshellTrayPopup QToolButton:focus { background: @tray@; border-color: #fff5fb; }
-        QToolButton[doroshellEdge="true"] { background: @window@; border-color: @edge@; }
-        LXQtTaskButton:checked, QToolButton[doroshellEdge="true"]:hover, QToolButton[doroshellEdge="true"]:focus { background: @selection@; border-color: @edge@; }
+        QToolButton[doroshellEdge="true"] { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(255,255,255,40),stop:0.5 rgba(255,255,255,14),stop:0.51 transparent,stop:1 transparent); border: none; border-left: 1px solid rgba(@glowRGB@,110); border-radius: 0; }
+        QToolButton[doroshellEdge="true"]:hover, QToolButton[doroshellEdge="true"]:focus { background: qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 rgba(@glowRGB@,120),stop:1 rgba(@accentRGB@,60)); border-left: 1px solid rgba(@glowRGB@,180); }
         LXQtGroupPopup { background: @base@; border: 1px solid @edge@; }

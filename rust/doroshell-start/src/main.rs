@@ -188,13 +188,49 @@ fn preset(name: &str) -> Option<[slint::Color; 8]> {
     Some(row.map(|rgb| slint::Color::from_argb_encoded(0xff00_0000 | rgb)))
 }
 
-/// A theme applied with doroshell-theme replaces the built-in Doro gradients with its flat palette.
+fn mix(a: slint::Color, b: slint::Color, t: f32) -> slint::Color {
+    let c = |x: u8, y: u8| (f32::from(x) * (1.0 - t) + f32::from(y) * t).round() as u8;
+    slint::Color::from_rgb_u8(c(a.red(), b.red()), c(a.green(), b.green()), c(a.blue(), b.blue()))
+}
+
+/// The Aero glass colours of a preset: a frame shaded from its selection to its side colour,
+/// a list well, glossy selected rows and a light search field.
+fn aero(look: &Look, [base, _window, _ink, _muted, accent, selection, side, _edge]: [slint::Color; 8]) {
+    let (white, black) = (slint::Color::from_rgb_u8(255, 255, 255), slint::Color::from_rgb_u8(0, 0, 0));
+    let dark = u32::from(base.red()) + u32::from(base.green()) + u32::from(base.blue()) < 3 * 128;
+    let glow = mix(accent, white, 0.5);
+    look.set_frame_top(mix(selection, side, 0.5));
+    look.set_frame_mid(mix(side, selection, 0.15));
+    look.set_frame_bottom(mix(side, black, 0.2));
+    look.set_frame_glow(glow.with_alpha(0.55));
+    look.set_list_bg(if dark { mix(base, black, 0.5).with_alpha(0.86) } else { base.with_alpha(0.92) });
+    look.set_panel_edge(glow.with_alpha(0.3));
+    look.set_row_top(mix(accent, white, 0.35).with_alpha(if dark { 0.55 } else { 0.45 }));
+    look.set_row_bottom(selection.with_alpha(if dark { 0.45 } else { 0.55 }));
+    look.set_row_edge(glow.with_alpha(0.65));
+    look.set_link_ink(mix(white, accent, 0.04));
+    look.set_field_top(mix(white, accent, 0.03));
+    look.set_field_bottom(mix(white, selection, 0.15));
+    look.set_field_ink(mix(side, black, 0.35));
+    look.set_field_edge(glow.with_alpha(0.6));
+    look.set_power_top(mix(selection, side, 0.2));
+    look.set_power_bottom(mix(side, selection, 0.25));
+    look.set_portrait_top(mix(accent, white, 0.8));
+    look.set_portrait_mid(mix(selection, accent, 0.2));
+    look.set_portrait_bottom(mix(side, selection, 0.25));
+}
+
+/// A theme applied with doroshell-theme replaces the built-in Doro gradients with its palette.
 fn apply_theme(ui: &Start) {
+    let look = ui.global::<Look>();
     if !model::config_home().join("doroshell/start-theme.qss").is_file() {
+        aero(&look, preset("windows").expect("built-in preset"));
         return;
     }
-    let Some([base, window, ink, muted, _accent, selection, side, edge]) = preset(&theme_name()) else { return };
-    let look = ui.global::<Look>();
+    let Some(colours @ [base, window, ink, muted, _accent, selection, side, edge]) = preset(&theme_name()) else {
+        aero(&look, preset("windows").expect("built-in preset"));
+        return;
+    };
     look.set_themed(true);
     look.set_theme_window(window);
     look.set_theme_selection(selection);
@@ -218,6 +254,7 @@ fn apply_theme(ui: &Start) {
     look.set_menu_selected(selection);
     look.set_portrait(window.into());
     look.set_portrait_edge(edge);
+    aero(&look, colours);
 }
 
 struct App {
@@ -420,7 +457,7 @@ impl App {
             .iter()
             .map(|act| {
                 let row = link(act, y);
-                y += if row.kind == 1 { 5.0 } else { 28.0 };
+                y += if row.kind == 1 { 5.0 } else { 32.0 };
                 Link { y: if row.kind == 1 { row.y + 1.0 } else { row.y }, ..row }
             })
             .collect();
@@ -1455,6 +1492,25 @@ mod tests {
         assert_eq!((pixel(406, 46).r, pixel(406, 46).g, pixel(406, 46).b), (0xb1, 0x27, 0xcd), "saved portrait is displayed in its frame");
         let bytes: Vec<u8> = buffer.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
         if let Some(out) = std::env::var_os("DOROSHELL_START_PNG") {
+            image::RgbImage::from_raw(width as u32, height as u32, bytes).unwrap().save(out).unwrap();
+        }
+
+        // A theme preset: Heretic's red glass frame, a dark list well and a light search field.
+        std::fs::create_dir_all(model::config_home().join("doroshell")).unwrap();
+        std::fs::write(model::config_home().join("doroshell/theme.conf"), "[Theme]\nname=heretic\n").unwrap();
+        std::fs::write(model::config_home().join("doroshell/start-theme.qss"), "").unwrap();
+        with(App::prepare);
+        ui.show().unwrap();
+        window.request_redraw();
+        window.draw_if_needed(|renderer| {
+            renderer.render(&mut buffer, width);
+        });
+        let pixel = |x: usize, y: usize| buffer[y * width + x];
+        assert!(pixel(5, 300).r > 2 * pixel(5, 300).g.max(10), "frame is red glass");
+        assert!(pixel(150, 400).r < 60, "application list is a dark well");
+        assert!(pixel(250, 596).r > 200 && pixel(250, 596).g > 180, "search field is light");
+        if let Some(out) = std::env::var_os("DOROSHELL_START_THEMED_PNG") {
+            let bytes: Vec<u8> = buffer.iter().flat_map(|p| [p.r, p.g, p.b]).collect();
             image::RgbImage::from_raw(width as u32, height as u32, bytes).unwrap().save(out).unwrap();
         }
     }
