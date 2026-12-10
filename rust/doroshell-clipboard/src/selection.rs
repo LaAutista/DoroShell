@@ -48,7 +48,12 @@ impl X {
 
     /// True for the event that reports another program's copy.
     pub fn changed(&self, event: &Event) -> bool {
-        matches!(event, Event::XfixesSelectionNotify(e) if e.selection == self.clipboard && e.owner != self.window)
+        matches!(event, Event::XfixesSelectionNotify(e) if e.selection == self.clipboard && e.owner != self.window && e.owner != x11rb::NONE)
+    }
+
+    /// True for the event that reports the clipboard's owner leaving without a successor.
+    pub fn lost(&self, event: &Event) -> bool {
+        matches!(event, Event::XfixesSelectionNotify(e) if e.selection == self.clipboard && e.owner == x11rb::NONE)
     }
 
     fn wait(&self, deadline: Instant, mut wanted: impl FnMut(&Event) -> bool) -> Option<Event> {

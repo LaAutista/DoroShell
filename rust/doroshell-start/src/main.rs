@@ -1163,6 +1163,10 @@ fn run(arguments: &[String]) -> Result<u8, Box<dyn std::error::Error>> {
     if let (Some(shared), Ok(exe)) = (with(|app| app.shared.clone()), std::env::current_exe()) {
         focus::start(shared, exe);
     }
+    // DoroClipboard keeps a copy pasteable after its source closes. A second start finds the first and leaves.
+    if let Some(service) = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.join("doroshell-clipboard"))) {
+        std::thread::spawn(move || std::process::Command::new(service).stdin(std::process::Stdio::null()).status());
+    }
     if !background {
         with(App::toggle);
     }

@@ -78,6 +78,17 @@ fn service_on_private_display() {
     let seen = entry::decode(&capture(&x, &mut owner)).unwrap();
     assert_eq!((seen.text.as_str(), seen.complete), ("rich", false));
 
+    // When such a source exits, the formats that were kept take its place.
+    let source = X::connect().unwrap();
+    let (mut theirs, gone) = (Owner::default(), source.window);
+    assert!(theirs.publish(&source, copy(&[("UTF8_STRING", b"left behind"), ("application/x-fixture", b"private")], None), false));
+    pump(&source, &mut theirs, 600, || false);
+    assert_eq!(x.owner(), gone);
+    drop((source, theirs));
+    assert!(pump(&x, &mut owner, 3000, || ![0, gone].contains(&x.owner())), "service kept the copy of a closed program");
+    assert_eq!(x.fetch("UTF8_STRING", 100).unwrap(), b"left behind");
+    assert!(x.fetch("application/x-fixture", 100).is_none());
+
     // A password manager's hint keeps the copy out of the history altogether.
     let secret = copy(&[("UTF8_STRING", b"hunter2"), ("x-kde-passwordManagerHint", b"secret")], None);
     assert!(owner.publish(&x, secret, false));

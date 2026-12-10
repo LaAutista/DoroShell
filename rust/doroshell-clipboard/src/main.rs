@@ -80,6 +80,8 @@ struct App {
     shown: Vec<Rc<Entry>>,
     worker: Option<(u64, Child)>,
     started: u64,
+    /// The kept part of a copy that is still with its source, published if that source goes away.
+    fallback: Option<Rc<Entry>>,
 }
 
 impl App {
@@ -118,6 +120,7 @@ impl App {
     /// Another program copied something: read it in a child that is limited in memory and time.
     fn changed(&mut self) {
         self.cancel();
+        self.fallback = None;
         if self.paused() {
             return;
         }
@@ -151,8 +154,13 @@ impl App {
         }
         let Some(entry) = entry::decode(bytes).map(Rc::new) else { return };
         // Taking the selection over keeps a complete copy pasteable after its source exits.
-        if entry.complete && !retaining() {
-            self.owner.publish(&self.x, entry.clone(), false);
+        if !retaining() {
+            if entry.complete {
+                self.owner.publish(&self.x, entry.clone(), false);
+            } else {
+                // Most programs offer private formats too: leave the copy with them while they run.
+                self.fallback = Some(entry.clone());
+            }
         }
         entry::add(&mut self.entries, entry);
         self.refresh();
@@ -176,6 +184,11 @@ impl App {
                     self.owner.handle(&self.x, &event);
                     if self.x.changed(&event) {
                         self.changed();
+                    } else if self.x.lost(&event) {
+                        // The source closed: what was kept of its copy stays pasteable.
+                        if let Some(entry) = self.fallback.take() {
+                            self.owner.publish(&self.x, entry, false);
+                        }
                     }
                 }
                 Message::Captured(id, bytes) => self.captured(id, &bytes),
@@ -241,7 +254,7 @@ fn run(x: X, listener: UnixListener, show: bool) -> Result<(), Box<dyn std::erro
     let (sender, messages) = channel();
     let x = Arc::new(x);
     x.watch().ok_or("XFIXES is missing")?;
-    let app = Rc::new(RefCell::new(App { ui: ui.as_weak(), x: x.clone(), sender: sender.clone(), owner: Owner::default(), entries: Vec::new(), shown: Vec::new(), worker: None, started: 0 }));
+    let app = Rc::new(RefCell::new(App { ui: ui.as_weak(), x: x.clone(), sender: sender.clone(), owner: Owner::default(), entries: Vec::new(), shown: Vec::new(), worker: None, started: 0, fallback: None }));
 
     let state = app.clone();
     ui.on_pump(move || state.borrow_mut().pump(&messages));
@@ -254,6 +267,7 @@ fn run(x: X, listener: UnixListener, show: bool) -> Result<(), Box<dyn std::erro
         let mut app = state.borrow_mut();
         if let Some(selected) = app.selected() {
             app.entries.retain(|e| !Rc::ptr_eq(e, &selected));
+            app.fallback.take_if(|kept| Rc::ptr_eq(kept, &selected));
         }
         app.refresh();
     });
@@ -262,6 +276,7 @@ fn run(x: X, listener: UnixListener, show: bool) -> Result<(), Box<dyn std::erro
         let mut app = state.borrow_mut();
         app.cancel();
         app.entries.clear();
+        app.fallback = None;
         app.refresh();
     });
     let state = app.clone();

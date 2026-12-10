@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Copied text and pictures stay on the clipboard after the program they came from is closed. X11 keeps a copy inside the program that made it, and nothing in a default DoroShell session took it over: DoroClipboard only started at login with the optional `clipboard` module, and even then it left a copy alone whenever the program also offered a private format, which browsers and most other programs do. Start's background service now starts DoroClipboard in every session, and DoroClipboard publishes the formats it kept the moment the source closes. Copies marked as passwords are still not kept.
+
 Without a personal picture, the Start menu's portrait is the current Doro, the same picture as the Start button. It used to show an older Doro drawing, which is no longer shipped.
 
 Start, Settings and the other DoroShell windows open at 100% on a new installation. Before, on a laptop with a small, sharp screen they guessed their size from the screen's physical size and could open at almost double size (192% on a 16-inch 2560x1600 panel) until a scale was saved. Your own Xft.dpi setting is still kept, and a scale saved in DoroShell still takes priority.
