@@ -102,11 +102,13 @@ pub(crate) fn prepare(o: &mut Options, legacy: bool, installed: bool) -> Result<
             );
         }
     } else {
-        if !installed
-            && (!o.explicit_scope || o.base.iter().any(|s| s == "core"))
-            && !o.extras.iter().any(|s| s == "single-desktop")
-        {
-            o.extras.insert(0, "single-desktop".into());
+        if !installed && (!o.explicit_scope || o.base.iter().any(|s| s == "core")) {
+            // A full installation includes these; they remain optional and removable.
+            for (at, name) in ["single-desktop", "clipboard"].into_iter().enumerate() {
+                if !o.extras.iter().any(|s| s == name) {
+                    o.extras.insert(at.min(o.extras.len()), name.into());
+                }
+            }
         }
         o.base = scope(o, installed);
     }

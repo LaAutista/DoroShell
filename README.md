@@ -22,7 +22,7 @@ The installation command also recognises an RC2 installation and migrates the la
 
 To preview prerequisites before applying, use `--plan` in place of `--apply`. With several LXQt panels, add `--panel panel2` to choose your panel on first installation. Log in again when ready to start the new panel, desktop and background helpers.
 
-For a smaller installation, add `--modules menu` to install Start by itself. To add clipboard history to the full setup, use `--with clipboard`. Optional settings keep their own rollback records. [Module reference](native/modules/README.md)
+For a smaller installation, add `--modules menu` to install Start by itself. The full setup includes clipboard history, with its button beside the notification area. To add it to an existing installation, run `doroshell-update --with clipboard`; to remove it, run `~/.local/share/doroshell/native/current/bin/doroshell-modules clipboard --undo`. Optional settings keep their own rollback records. [Module reference](native/modules/README.md)
 
 ## Using the desktop
 

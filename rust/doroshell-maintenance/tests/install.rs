@@ -196,7 +196,10 @@ fn public_cli_install_update_recover_rollback_and_remove() {
     let first = h.selection();
     assert_eq!(first.lines().next(), Some(rev.as_str()));
     let calls = fs::read_to_string(h.h.join("calls")).unwrap();
-    assert!(calls.contains("--panel panel2") && calls.contains("--modules core single-desktop"));
+    assert!(
+        calls.contains("--panel panel2")
+            && calls.contains("--modules core single-desktop clipboard")
+    );
     h.ok(&["update", "--no-packages"]);
     assert_eq!(h.selection(), first);
     h.git(&["tag", "stable"]);

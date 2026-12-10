@@ -8,7 +8,7 @@ Use `doroshell-modules MODULE --plan` to preview the settings for the current us
 | `taskbar` | Configures grouping and button style on the stock LXQt panel with `--taskbar-style icons` or `standard`. |
 | `taskbar-size` | Sets the DoroShell panel icon and task button size with `--taskbar-size small`, `medium`, or `large`. |
 | `taskbar-drag` | Checks that the private panel has the task widget with built-in dragging. |
-| `clipboard` | Adds the clipboard button beside the notification area and starts DoroClipboard at login. |
+| `clipboard` | Adds the clipboard button beside the notification area and starts DoroClipboard at login. Included in a full installation. |
 | `wallpaper-glass` | Enables wallpaper-derived glass. |
 | `dolphin`, `kate` | Selects Dolphin for folders or Kate for plain text in both user MIME defaults files. |
 | `file-manager` | Desktop setup supplies a Dolphin → PCManFM-Qt folder default and a Super+E home shortcut when the user has no preference. The stock Ctrl+Alt+E binding also opens the chosen file manager. |
