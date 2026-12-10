@@ -4,8 +4,8 @@
   "source_payloads": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "50a9595a38280dc7cca36a19aa1de729068735dc72b0b962336c00e8e04e195e",
-      "size": 23585,
+      "sha256": "86052f37d8fcb00d925da90691972c83315e6683d76343745ed1010b07969c3b",
+      "size": 23745,
       "mode": "0o644"
     },
     {
@@ -1240,14 +1240,14 @@
     },
     {
       "path": "rust/doroshell-start/src/main.rs",
-      "sha256": "8b9a8f7ce5d036535f196b39a75a6dda4f9f4c93b38a97cd12a255880942a3d5",
-      "size": 72231,
+      "sha256": "24c37b673ea092bdfc25268e1633f78f9540a7cc8148b30395c2fb1114120eee",
+      "size": 72608,
       "mode": "0o644"
     },
     {
       "path": "rust/doroshell-start/src/model.rs",
-      "sha256": "4914598f16f4c04e87dd3005ee045f3c4fe6e36afb3dff49cb719c0437a28a11",
-      "size": 23037,
+      "sha256": "2f7fbd4d5f5aae27e86601b7284cc5b38bd17a83b07e9d249f0961ba2c2a2786",
+      "size": 23067,
       "mode": "0o644"
     },
     {

@@ -176,7 +176,7 @@ pub fn default_pins(apps: &[Entry]) -> Vec<String> {
         (&["org.kde.dolphin.desktop"], &["inode/directory"]),
         (&["org.kde.kate.desktop"], &["text/plain"]),
         (&["vlc.desktop", "org.videolan.VLC.desktop"], &["video/mp4", "audio/mpeg"]),
-        (&["lxqt-config.desktop"], &[]),
+        (&["doroshell-settings.desktop", "lxqt-config.desktop"], &[]),
     ];
     let mut result: Vec<String> = Vec::new();
     for (ids, types) in slots {

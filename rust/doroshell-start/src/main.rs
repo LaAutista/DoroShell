@@ -127,7 +127,7 @@ fn place_controls(prefs: &Value, installed: &dyn Fn(&str) -> bool) -> Vec<Act> {
     }
     separate = true;
     let groups: [(&str, &[&str]); 4] = [
-        ("Control Panel", &["lxqt-config.desktop"]),
+        ("Control Panel", &["doroshell-settings.desktop", "lxqt-config.desktop"]),
         ("Network connections", &["doroshell-network.desktop", "nm-connection-editor.desktop"]),
         ("Printers", &["kcm_printer_manager.desktop", "system-config-printer.desktop"]),
         ("Default programs", &["lxqt-config-file-associations.desktop"]),
@@ -1243,6 +1243,9 @@ mod tests {
         // Only separators: no rows and no line above the system links.
         let rows = place_controls(&json!({"folders": [sep, sep], "hiddenSystemLinks": ["Games", "Computer"]}), &|_| false);
         assert_eq!(link(&rows[0], 0.0).label, "Control Panel");
+        // DoroShell's own Control Panel wins over LXQt's Configuration Center.
+        let rows = place_controls(&json!({}), &|id| id.ends_with("-settings.desktop") || id == "lxqt-config.desktop");
+        assert!(rows.iter().any(|act| matches!(act, Act::App(label, Some(id)) if label == "Control Panel" && id == "doroshell-settings.desktop")));
         assert_eq!(ini("[A]\nname=x\n[Theme]\nname = polar\n", "Theme", "name").as_deref(), Some("polar"));
     }
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+"Control Panel" in the Start menu opens DoroShell Settings. It used to open LXQt's Configuration Center; that only opens now if DoroShell Settings is missing.
+
 The taskbar and Start menu now have the glossy Windows 7 Aero look, in every theme colour. The taskbar is dark glass with a shine across its upper half, the Start button is a lit glass orb, open programs sit on a glass tile, the active one glows, and hovering lights a button. Start's frame has the same shine and a glowing edge; its program list is a dark well (light in light themes) with glossy highlighted rows, the search field is light with the magnifier on the right, and Shut Down is a glossy button. All of it is drawn by DoroShell itself, so it needs no compositor.
 
 DoroShell no longer supports Openbox. It runs only on Xfwm4, with the compositor off. Existing DoroShell installations on Xfwm4 keep updating and removing as before, and an old Openbox placeholder in their records is dropped without touching any Openbox file. DoroShell 0.3.0-rc.2, RC2 and accounts migrated from RC2 still need Openbox, so the installer now refuses them with a short explanation instead of upgrading, rolling back to or restoring them. Remove those first with their own remover, or with an older DoroShell release for a migrated account. The Window manager settings link opens only the Xfwm4 settings.
