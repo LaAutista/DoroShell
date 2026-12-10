@@ -110,22 +110,30 @@ fn stage_file(name: &Path, data: &[u8], mode: u32) -> Result<NamedTempFile> {
     tmp.as_file().sync_all()?;
     Ok(tmp)
 }
+use crate::session_bus::with_shortcut_daemon_stopped as reloading;
 pub fn atomic(name: &Path, data: &[u8], mode: u32) -> Result<()> {
-    stage_file(name, data, mode)?.persist(name)?;
+    let tmp = stage_file(name, data, mode)?;
+    reloading(name, || Ok(tmp.persist(name)?))?;
     sync_parent(name)
 }
 pub(crate) fn create_new(name: &Path, state: &Value) -> Result<()> {
     let mode = state["mode"].as_u64().ok_or("Missing launcher mode")? as u32;
-    stage_file(name, &bytes(state)?, mode)?.persist_noclobber(name)?;
+    let tmp = stage_file(name, &bytes(state)?, mode)?;
+    reloading(name, || Ok(tmp.persist_noclobber(name)?))?;
     sync_parent(name)
 }
 pub fn write(name: &Path, state: &Value) -> Result<()> {
     validate(state)?;
     if state == &absent() {
-        return match fs::remove_file(name) {
+        return match reloading(name, || Ok(fs::remove_file(name)?)) {
             Ok(()) => sync_parent(name),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e.into()),
+            Err(e)
+                if e.downcast_ref::<io::Error>()
+                    .is_some_and(|e| e.kind() == io::ErrorKind::NotFound) =>
+            {
+                Ok(())
+            }
+            Err(e) => Err(e),
         };
     }
     atomic(name, &bytes(state)?, state["mode"].as_u64().unwrap() as u32)

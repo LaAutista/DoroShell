@@ -4,8 +4,8 @@
   "source_payloads": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "3945df00bc41c852df7140de134cc90ee832a1ff4058f1f373d1110d281e5a00",
-      "size": 21646,
+      "sha256": "a9d4e108a80f73b8bdc641c76c7875b2766e6e56741e9733bb76355107b42700",
+      "size": 22113,
       "mode": "0o644"
     },
     {
@@ -1216,8 +1216,8 @@
     },
     {
       "path": "rust/doroshell-setup/src/files.rs",
-      "sha256": "38ecaeb5a5d44eea9241edcd4ac7e3ccb5f29ed003b7acb0af4bf38e100f0f5a",
-      "size": 10868,
+      "sha256": "540a7eb7559b3e47dbee2f6a7bebbae0edd24778c730ae1ee057b4be131a1bdb",
+      "size": 11168,
       "mode": "0o644"
     },
     {
@@ -1240,8 +1240,8 @@
     },
     {
       "path": "rust/doroshell-setup/src/session_bus.rs",
-      "sha256": "cbdde3851379d74fac76e7883f2448a82a48f574abe5be18bf5db0645c5aebe4",
-      "size": 3989,
+      "sha256": "7e1f52bebd93ad91e30386f6d1870d550b051a1b3a01e9591ae613804cc47f2f",
+      "size": 7055,
       "mode": "0o644"
     },
     {
@@ -1270,8 +1270,8 @@
     },
     {
       "path": "rust/doroshell-setup/tests/registration.rs",
-      "sha256": "a7ea5f2d931afc6455d6d243e6e27c6b44964677ce3a599678322e2712fa95ed",
-      "size": 32487,
+      "sha256": "05466fefd9b41b5ad9facb5a73321dccd12d868bfc422475197b724c1151db33",
+      "size": 34641,
       "mode": "0o644"
     },
     {

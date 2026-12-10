@@ -25,16 +25,19 @@ pub fn call(method: &str, args: &[&str]) -> Result<String> {
     }
     Ok(std::str::from_utf8(&output.stdout)?.trim().to_owned())
 }
+fn peer_pid(name: &str) -> Result<u32> {
+    let text = call("GetConnectionUnixProcessID", &[name])?;
+    Ok(text
+        .strip_prefix("(uint32 ")
+        .and_then(|s| s.strip_suffix(",)"))
+        .ok_or("Invalid session bus peer process")?
+        .parse()?)
+}
 pub fn peer_uses_home(home: &Path, name: &str) -> Result<bool> {
     if env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none_or(|a| a.is_empty()) {
         return Ok(false);
     }
-    let text = call("GetConnectionUnixProcessID", &[name])?;
-    let pid: u32 = text
-        .strip_prefix("(uint32 ")
-        .and_then(|s| s.strip_suffix(",)"))
-        .ok_or("Invalid session bus peer process")?
-        .parse()?;
+    let pid = peer_pid(name)?;
     let data = fs::read(format!("/proc/{pid}/environ"))?;
     let value = |prefix: &[u8]| data.split(|b| *b == 0).find_map(|v| v.strip_prefix(prefix));
     Ok(value(b"HOME=") == Some(home.as_os_str().as_bytes())
@@ -54,6 +57,91 @@ pub fn isolate_if_foreign(cmd: &mut Command, home: &Path) {
             cmd.env_remove(k);
         }
     }
+}
+
+const KEYS_BUS: &str = "org.lxqt.global_key_shortcuts";
+
+/// lxqt-globalkeysd reads its file only when it starts and writes its own copy over the file on
+/// its next change, so a daemon running for this home is stopped while the file changes and
+/// started again to read it. It does not save on exit.
+pub fn with_shortcut_daemon_stopped<T>(
+    file: &Path,
+    change: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let ours = file.ends_with(".config/lxqt/globalkeyshortcuts.conf")
+        && file
+            .ancestors()
+            .nth(3)
+            .is_some_and(|home| peer_uses_home(home, KEYS_BUS).unwrap_or(false));
+    if !ours {
+        return change();
+    }
+    let pid = peer_pid(KEYS_BUS)?;
+    // A daemon started outside the session's module list is started again as it was.
+    let environ = fs::read(format!("/proc/{pid}/environ"))?;
+    let exe = fs::read_link(format!("/proc/{pid}/exe"))?;
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(100));
+    let stopped = || {
+        (0..30).any(|_| {
+            let gone = unsafe { libc::kill(pid as i32, 0) } == -1;
+            if !gone {
+                pause();
+            }
+            gone
+        })
+    };
+    session_module("stopModule");
+    if !stopped() {
+        unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+        if !stopped() {
+            return Err("The LXQt shortcut daemon did not stop".into());
+        }
+    }
+    let result = change();
+    session_module("startModule");
+    let running = || {
+        pause();
+        call("NameHasOwner", &[KEYS_BUS]).is_ok_and(|s| s == "(true,)")
+    };
+    if !(0..20).any(|_| running()) {
+        use std::os::unix::process::CommandExt;
+        let mut cmd = Command::new(exe);
+        cmd.env_clear();
+        for entry in environ.split(|b| *b == 0) {
+            if let Some(eq) = entry.iter().position(|b| *b == b'=') {
+                let text = |b: &[u8]| std::ffi::OsStr::from_bytes(b).to_owned();
+                cmd.env(text(&entry[..eq]), text(&entry[eq + 1..]));
+            }
+        }
+        let started = cmd
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0)
+            .spawn();
+        if started.is_err() || !(0..30).any(|_| running()) {
+            eprintln!("Start lxqt-globalkeysd again to use the new shortcuts.");
+        }
+    }
+    result
+}
+fn session_module(method: &str) {
+    let _ = Command::new("gdbus")
+        .args([
+            "call",
+            "--session",
+            "--timeout",
+            "3",
+            "--dest",
+            "org.lxqt.session",
+        ])
+        .args(["--object-path", "/LXQtSession", "--method"])
+        .arg(format!("org.lxqt.session.{method}"))
+        .arg("lxqt-globalkeyshortcuts.desktop")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 /// D-Bus addresses may contain alternate transports and percent-encoded

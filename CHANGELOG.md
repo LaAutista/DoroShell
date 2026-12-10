@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+The Print key keeps opening DoroShell's screenshot tool, where you drag to select an area, and Alt+F1 keeps opening Start. LXQt's shortcut service holds its own copy of the shortcuts and wrote it back over DoroShell's changes the next time it saved, for example when the panel restarted after a theme change, so Print went back to a full-screen grab. DoroShell now restarts that service whenever it changes the shortcut file, so the service loads the new shortcuts.
+
 Copied text and pictures stay on the clipboard after the program they came from is closed. X11 keeps a copy inside the program that made it, and nothing in a default DoroShell session took it over: DoroClipboard only started at login with the optional `clipboard` module, and even then it left a copy alone whenever the program also offered a private format, which browsers and most other programs do. Start's background service now starts DoroClipboard in every session, and DoroClipboard publishes the formats it kept the moment the source closes. Copies marked as passwords are still not kept.
 
 Without a personal picture, the Start menu's portrait is the current Doro, the same picture as the Start button. It used to show an older Doro drawing, which is no longer shipped.

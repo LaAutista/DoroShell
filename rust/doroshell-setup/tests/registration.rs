@@ -860,3 +860,62 @@ fn spaced_home_preserves_lxqt_environment_including_personal_path_changes() {
         assert!(!out.contains("xfwm-launch") && !t.file(LAUNCHER).exists());
     }
 }
+
+#[test]
+#[ignore = "uses a private Xvfb, D-Bus and the installed lxqt-globalkeysd"]
+fn a_running_shortcut_daemon_keeps_the_installed_print_key() {
+    let t = Sandbox::new();
+    put(&t.file(KEYS), BINDINGS.as_bytes(), 0o640);
+    // Install while the daemon runs, then make it save its own copy as a panel start does.
+    let script = r#"
+        lxqt-globalkeysd </dev/null >/dev/null 2>&1 &
+        bus="gdbus call --session --timeout 3 --dest org.lxqt.global_key_shortcuts --object-path /daemon"
+        until $bus --method org.lxqt.global_key_shortcuts.daemon.getAllActionIds >/dev/null 2>&1; do sleep 0.1; done
+        "$1" --scope print-key --apply >/dev/null
+        $bus --method org.lxqt.global_key_shortcuts.daemon.addCommandAction Meta+F12 true '[]' probe >/dev/null
+        $bus --method org.lxqt.global_key_shortcuts.daemon.getAllActions
+        kill $(pgrep -u "$(id -u)" -f -n '^lxqt-globalkeysd$') 2>/dev/null || true"#;
+    let mut probe = Command::new("xvfb-run");
+    probe
+        .args([
+            "-a",
+            "-s",
+            "-noreset -nolisten tcp",
+            "dbus-run-session",
+            "--",
+            "sh",
+            "-eu",
+            "-c",
+            script,
+            "probe",
+        ])
+        .arg(t.bin.join("doroshell-setup"))
+        .env_clear()
+        .env("HOME", &t.home)
+        .env("TMPDIR", t._tmp.path())
+        .env("XDG_CONFIG_DIRS", t._tmp.path().join("system"))
+        .env(
+            "PATH",
+            std::env::join_paths([t.bin.as_path(), Path::new("/usr/bin")]).unwrap(),
+        );
+    let out = probe.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let live = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        live.contains("doroshell-screenshot") && !live.contains("screengrab"),
+        "daemon holds: {live}"
+    );
+    let file = t.contents(KEYS);
+    assert!(
+        file.contains("DoroShell screenshot") && !file.contains("screengrab"),
+        "{file}"
+    );
+    assert!(
+        file.contains("Exec=qterminal"),
+        "other bindings are kept: {file}"
+    );
+}
