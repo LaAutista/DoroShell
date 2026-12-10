@@ -181,15 +181,17 @@ pub fn edits(home: &Path, module: &str, o: &Value, base: &Data) -> Result<Vec<Ed
             json!("BreezeDark"),
         )),
         "taskbar-size" => {
-            let (size, width) = match o["size"].as_str() {
-                Some("small") => ("20", "36"),
-                Some("medium") => ("28", "48"),
-                Some("large") => ("36", "56"),
+            // Medium's 32 px icons are 48 px at 150% scale, a size icon themes ship.
+            let (size, width, height) = match o["size"].as_str() {
+                Some("small") => ("20", "36", "34"),
+                Some("medium") => ("32", "52", "46"),
+                Some("large") => ("36", "56", "52"),
                 _ => return Err("Unknown taskbar size".into()),
             };
             let (p, g) = task_panel(text(base[PANEL].as_deref())?)?;
             out.push(ini_edit(PANEL, p, "iconSize", json!(size)));
             out.push(ini_edit(PANEL, &g, "buttonWidth", json!(width)));
+            out.push(ini_edit(PANEL, p, "panelSize", json!(height)));
         }
         "taskbar" => {
             let s = text(base[STOCK].as_deref())?;

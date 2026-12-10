@@ -6,7 +6,7 @@ Use `doroshell-modules MODULE --plan` to preview the settings for the current us
 | --- | --- |
 | `single-desktop` | Sets the Xfwm4 workspace count to one. An LXQt login entry checks the saved selection with xfconfd. |
 | `taskbar` | Configures grouping and button style on the stock LXQt panel with `--taskbar-style icons` or `standard`. |
-| `taskbar-size` | Sets the DoroShell panel icon and task button size with `--taskbar-size small`, `medium`, or `large`. |
+| `taskbar-size` | Sets the DoroShell panel height, icon and task button size with `--taskbar-size small`, `medium` (the default; sharp 48-pixel icons at 150% scale), or `large`. |
 | `taskbar-drag` | Checks that the private panel has the task widget with built-in dragging. |
 | `clipboard` | Adds the clipboard button beside the notification area and starts DoroClipboard at login. Included in a full installation. |
 | `wallpaper-glass` | Enables wallpaper-derived glass. |

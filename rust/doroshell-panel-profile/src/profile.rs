@@ -292,7 +292,7 @@ pub fn build(stock: &[u8], home: &Path, selection: Option<&str>) -> Result<Vec<u
         ("iconByClass", "true"),
         ("showOnlyOneDesktopTasks", "false"),
         ("buttonStyle", "Icon"),
-        ("buttonWidth", "48"),
+        ("buttonWidth", "52"),
     ] {
         c.set(&task, key, v);
     }
@@ -380,8 +380,9 @@ pub fn build(stock: &[u8], home: &Path, selection: Option<&str>) -> Result<Vec<u
     c.set(panel, "doroshellTheme", "true");
     for (key, v) in [
         ("position", "Bottom"),
-        ("panelSize", "40"),
-        ("iconSize", "28"),
+        // 32 px icons are 48 px at 150% scale, a size icon themes ship, so they stay sharp.
+        ("panelSize", "46"),
+        ("iconSize", "32"),
         ("lineCount", "1"),
     ] {
         if c.raw(panel, key).is_none() {

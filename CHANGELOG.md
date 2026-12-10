@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Taskbar icons are sharp. The medium taskbar size, the default, now uses 32-pixel icons in a slightly taller bar with a bigger Start orb. At 150% scale those icons are drawn at 48 pixels, a size icon themes ship; before, they were stretched to 42 pixels and looked soft. To switch an existing installation, run `~/.local/share/doroshell/native/current/bin/doroshell-modules taskbar-size --apply --taskbar-size medium`; `--undo` puts the previous size back.
+
 "Control Panel" in the Start menu opens DoroShell Settings. It used to open LXQt's Configuration Center; that only opens now if DoroShell Settings is missing.
 
 The taskbar and Start menu now have the glossy Windows 7 Aero look, in every theme colour. The taskbar is dark glass with a shine across its upper half, the Start button is a lit glass orb, open programs sit on a glass tile, the active one glows, and hovering lights a button. Start's frame has the same shine and a glowing edge; its program list is a dark well (light in light themes) with glossy highlighted rows, the search field is light with the magnifier on the right, and Shut Down is a glossy button. All of it is drawn by DoroShell itself, so it needs no compositor.

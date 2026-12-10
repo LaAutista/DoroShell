@@ -485,6 +485,7 @@ fn panel_taskbar_glass_colors_and_clipboard() {
     );
     assert!(h.text(PANEL).contains("buttonWidth=56"));
     assert!(h.text(PANEL).contains("iconSize=36"));
+    assert!(h.text(PANEL).contains("panelSize=52"));
     h.ok("taskbar-size", &["--suspend", "--claim", "build-A"]);
     h.ok("taskbar-size", &["--resume", "--claim", "build-A"]);
     assert!(h.text(PANEL).contains("buttonWidth=56"));

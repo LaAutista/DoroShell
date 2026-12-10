@@ -4,8 +4,8 @@
   "source_payloads": [
     {
       "path": "CHANGELOG.md",
-      "sha256": "86052f37d8fcb00d925da90691972c83315e6683d76343745ed1010b07969c3b",
-      "size": 23745,
+      "sha256": "05b6c128fefc90cce4d90d6b92b1872ccfc6827d882deba97dcbee0d9fc64b73",
+      "size": 24202,
       "mode": "0o644"
     },
     {
@@ -868,8 +868,8 @@
     },
     {
       "path": "rust/doroshell-modules/README.md",
-      "sha256": "24d64762c14437d9fc672a569ea9343ace423d4df6148446ea9d2db7c54e8bc3",
-      "size": 2574,
+      "sha256": "96407f034c7d9f5563df67eaea48088e647a771d745455d4806cbd0fd724d7eb",
+      "size": 2632,
       "mode": "0o644"
     },
     {
@@ -892,8 +892,8 @@
     },
     {
       "path": "rust/doroshell-modules/src/options.rs",
-      "sha256": "b9f4b7f6866d3316c7610c1cd0ad2027f061a05cc2de91bc9653a718c08441d9",
-      "size": 13561,
+      "sha256": "dd8537a0475f3f0440a07d9ab4ada035a5a1acdfeedc28a8387a7ca4a37c3389",
+      "size": 13743,
       "mode": "0o644"
     },
     {
@@ -904,8 +904,8 @@
     },
     {
       "path": "rust/doroshell-modules/tests/modules.rs",
-      "sha256": "1fcdb61b5e5b61b0f2869e596494cb111468732e3884ea9fe7b5d7d13fbb252e",
-      "size": 28726,
+      "sha256": "0aaeec893267aa81aa250d815823fe17e895a355511150f9d9b4542978830652",
+      "size": 28779,
       "mode": "0o644"
     },
     {
@@ -1012,8 +1012,8 @@
     },
     {
       "path": "rust/doroshell-panel-profile/src/profile.rs",
-      "sha256": "2cc0bd046efa6f82fd43d783404a0dbb7cbfdeed54aefd6da46e4e564ace4430",
-      "size": 12366,
+      "sha256": "611d67bc8b4a2134e2cfc26b6bf985f9a83c8ad143b31499efea97db691177b3",
+      "size": 12459,
       "mode": "0o644"
     },
     {
@@ -1330,8 +1330,8 @@
     },
     {
       "path": "rust/doroshell-theme/templates/panel-theme-glass.qss",
-      "sha256": "e5273d54dea20eb2be7d5703e8ce027de0af9e1e3a5692486031326ab40a300c",
-      "size": 3094,
+      "sha256": "992bf035b9a4155d3dc5023928083eb19d9fb13678e8a7993cd932a4e0cf1e75",
+      "size": 3263,
       "mode": "0o644"
     },
     {
